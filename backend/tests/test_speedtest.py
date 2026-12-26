@@ -166,3 +166,26 @@ def test_codex_prefers_npm_and_falls_back_to_desktop(tmp_path: Path, monkeypatch
     assert discover_cli("codex").command == (str(desktop),)
     (npm / "codex.cmd").touch()
     assert discover_cli("codex").command == (str(native),)
+
+
+def test_claude_is_found_without_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A backend started from another program can have a PATH without the CLI's folder."""
+    from ai_usage_monitor.services.speedtest import discover_cli
+
+    on_path = tmp_path / "on-path"
+    on_path.mkdir()
+    monkeypatch.setenv("PATH", str(on_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert discover_cli("claude").command is None
+
+    desktop = tmp_path / "roaming/Claude/claude-code/2.1.0/build/claude.exe"
+    native = tmp_path / ".local/bin/claude.exe"
+    for exe in (desktop, native):
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        assert discover_cli("claude").command == (str(exe),)
+    assert discover_cli("claude").source == "claude-native"
+
+    monkeypatch.setattr("shutil.which", lambda name: str(on_path / f"{name}.exe"))
+    assert discover_cli("claude").command == (str(on_path / "claude.exe"),)

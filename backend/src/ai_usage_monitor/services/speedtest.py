@@ -64,7 +64,7 @@ class SpeedTestError(Exception):
 class CliInfo:
     provider: str
     command: tuple[str, ...] | None  # argv prefix of the CLI
-    source: str | None  # "codex-npm" | "codex-desktop" | "claude-desktop" | "path"
+    source: str | None  # "codex-npm" | "codex-desktop" | "claude-native" | "claude-desktop" | "path"
     note: str | None = None
 
 
@@ -105,6 +105,11 @@ def discover_cli(provider: str) -> CliInfo:
         found = shutil.which("claude")
         if found:
             return CliInfo("claude", (found,), "path")
+        # The native installer's folder. The PATH of this process can predate the install, or come from the
+        # program that started it, and a restart from the dashboard inherits it.
+        native = Path.home() / ".local" / "bin" / "claude.exe"
+        if native.is_file():
+            return CliInfo("claude", (str(native),), "claude-native")
         appdata = os.environ.get("APPDATA")
         if appdata:
             p = _newest(Path(appdata) / "Claude" / "claude-code", "*/*/claude.exe")
