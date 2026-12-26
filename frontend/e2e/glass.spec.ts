@@ -1,0 +1,441 @@
+/// <reference lib="dom" />
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockApi } from "./fixtures";
+
+// A new visitor: no stored choice, so the new interface is what opens.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+const pages = [
+  ["/", "Overview"],
+  ["/live", "Live Monitor"],
+  ["/analytics", "Token Analytics"],
+  ["/benchmark", "Model Benchmark"],
+  ["/speedtest", "Speed Test"],
+  ["/sessions", "Sessions"],
+  ["/settings", "Settings"],
+] as const;
+
+const ui = (page: Page) => page.locator("html");
+const nav = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
+const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true, level: 1 });
+
+/** Counts every CSS transition, CSS animation and scripted animation that starts. */
+async function countMotion(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { motion: number };
+    w.motion = 0;
+    for (const type of ["transitionrun", "animationstart"]) document.addEventListener(type, () => { w.motion++; }, true);
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      w.motion++;
+      return animate.apply(this, args);
+    };
+  });
+}
+const motion = (page: Page) => page.evaluate(() => (window as unknown as { motion: number }).motion);
+
+/** Resolves once nothing new has started for a moment, so later starts belong to the next action. */
+async function calm(page: Page) {
+  let last = -1;
+  await expect.poll(async () => {
+    const now = await motion(page);
+    const same = now === last;
+    last = now;
+    return same;
+  }, { intervals: [250] }).toBe(true);
+}
+
+test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+for (const theme of ["light", "dark"] as const) {
+  for (const [path, title] of pages) {
+    test(`${theme}: new ${title} fits the window, ends with its content and reports no errors`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+      await page.addInitScript((value) => window.localStorage.setItem("aium.theme", value), theme);
+      await page.goto(path);
+      await expect(heading(page, title)).toBeVisible();
+      await expect(ui(page)).toHaveAttribute("data-ui", "glass");
+      await expect(ui(page)).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
+      await expect(page.locator(".g-loading")).toHaveCount(0);
+      await expect(page.getByText("Could not load data:", { exact: false })).toHaveCount(0);
+      await expect(nav(page).getByRole("link")).toHaveCount(7);
+      const current = nav(page).getByRole("link", { name: title, exact: true });
+      await expect(current).toHaveAttribute("aria-current", "page");
+      for (const link of await nav(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      // Hidden text in a scrolling list, or the unused digits of a number, can lengthen the page unseen.
+      await expect.poll(() => page.evaluate(() => {
+        const column = document.querySelector(".g-column")!.getBoundingClientRect();
+        return Math.round(document.documentElement.scrollHeight - column.bottom - window.scrollY);
+      })).toBeLessThanOrEqual(1);
+      // The pages run across the window: beside the tools on a wide one, along the bottom edge on a narrow one.
+      const bar = (await page.getByRole("banner", { name: "Application header" }).boundingBox())!;
+      const pagesRow = (await nav(page).boundingBox())!;
+      expect(pagesRow.width).toBeGreaterThan(pagesRow.height * 4);
+      if (page.viewportSize()!.width > 1000) {
+        expect(pagesRow.y).toBe(bar.y);
+        expect(pagesRow.x + pagesRow.width).toBeLessThan(bar.x);
+      } else {
+        expect(pagesRow.y).toBeGreaterThan(page.viewportSize()!.height / 2);
+      }
+      // At the top of a page the floating bar must not cover the title.
+      const title1 = await heading(page, title).evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const box = range.getBoundingClientRect();
+        return box.top;
+      });
+      expect(title1).toBeGreaterThanOrEqual(bar.y + bar.height);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test("both interfaces can be switched from the header, keep the scope and are remembered", async ({ page }) => {
+  await page.goto("/analytics?provider=codex");
+  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
+  await page.getByRole("button", { name: "Switch to the classic interface" }).click();
+  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
+  await expect(page.locator(".g-app")).toHaveCount(0);
+  await expect(heading(page, "Token Analytics")).toBeVisible();
+  await expect(page).toHaveURL(/\/analytics\?provider=codex$/);
+  await page.reload();
+  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Switch to the new interface" }).click();
+  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
+  await expect(page.getByRole("button", { name: "Codex", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
+});
+
+test("both interfaces can be switched from Settings", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("group", { name: "Interface" }).getByRole("button", { name: "Classic" }).click();
+  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
+  await page.getByRole("button", { name: "Use new interface" }).click();
+  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
+});
+
+test("glass really refracts: each pane uses a lens built for its own size", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".g-plate .g-pane").first()).toBeVisible();
+  const read = () => page.locator(".g-pane").evaluateAll((panes) => panes.map((pane) => {
+    const style = getComputedStyle(pane);
+    // Blurring after the bend lets the sharp backdrop show through the edges.
+    const blurredFirst = /^blur\(.*url\(/.test(style.backdropFilter);
+    const id = /url\("?#(g-lens-\d+)"?\)/.exec(style.backdropFilter)?.[1];
+    const lens = id ? document.getElementById(id) : null;
+    const image = lens?.querySelector("feImage");
+    return {
+      bends: blurredFirst && lens?.querySelector("feDisplacementMap") != null && (image?.getAttribute("href") ?? "").startsWith("data:image/png"),
+      fits: Math.abs(Number(image?.getAttribute("width")) - (pane as HTMLElement).offsetWidth) <= 1,
+    };
+  }));
+  await expect.poll(async () => {
+    const panes = await read();
+    return panes.length >= 6 && panes.every((pane) => pane.bends && pane.fits);
+  }).toBe(true);
+});
+
+test("the navigation drop stretches between items instead of jumping", async ({ page }) => {
+  await page.goto("/");
+  await expect(heading(page, "Overview")).toBeVisible();
+  // Each edge of the drop travels on its own; the edge in front has to arrive first.
+  await nav(page).locator(".g-lens").evaluate((lens) => {
+    const w = window as unknown as { edges: Record<string, number> };
+    w.edges = {};
+    lens.addEventListener("transitionend", (event) => { w.edges[(event as TransitionEvent).propertyName] = (event as TransitionEvent).elapsedTime; });
+  });
+  await nav(page).getByRole("link", { name: "Settings" }).click();
+  const edges = () => page.evaluate(() => (window as unknown as { edges: Record<string, number> }).edges);
+  await expect.poll(async () => Object.keys(await edges()), { timeout: 10_000 }).toEqual(expect.arrayContaining(["left", "right"]));
+  const times = await edges();
+  expect(times.right).toBeGreaterThan(0.2);
+  expect(times.left).toBeGreaterThan(times.right);
+  await expect(nav(page).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+});
+
+test("turning a page never makes the window scroll sideways", async ({ page }) => {
+  await page.goto("/");
+  await expect(heading(page, "Overview")).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { widest: number };
+    w.widest = 0;
+    const watch = () => {
+      w.widest = Math.max(w.widest, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  for (const name of ["Settings", "Speed Test", "Overview"]) {
+    await nav(page).getByRole("link", { name, exact: true }).click();
+    await expect(heading(page, name)).toBeVisible();
+    await page.waitForTimeout(700);
+  }
+  expect(await page.evaluate(() => (window as unknown as { widest: number }).widest)).toBeLessThanOrEqual(1);
+});
+
+test("a long list scrolls under a bar that takes no width, grows near the pointer and can be dragged", async ({ page }, info) => {
+  test.skip(info.project.use.hasTouch === true, "Touch screens drag the list itself");
+  await page.goto("/live");
+  const list = page.getByRole("region", { name: "Recently completed turns" });
+  await list.scrollIntoViewIfNeeded();
+  expect(await list.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth)).toBe(0);
+  const thumb = page.locator(".g-turns .g-scroll-thumb");
+  const width = () => thumb.evaluate((el) => parseFloat(getComputedStyle(el, "::before").width));
+  await expect(thumb).toBeVisible();
+  const rest = await width();
+  // A bar that is hidden behind the floating navigation could not be reached.
+  await thumb.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const box = (await thumb.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await expect.poll(width).toBeGreaterThan(rest);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(20);
+  // The keyboard scrolls the same list.
+  await list.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test("the row highlight stays on a row while the table scrolls under a resting pointer", async ({ page }, info) => {
+  test.skip(info.project.use.hasTouch === true, "There is no resting pointer on a touch screen");
+  await page.goto("/live");
+  const table = page.getByRole("region", { name: "Latest responses" });
+  await table.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await table.locator("tbody tr").nth(3).hover();
+  await expect(table.locator(".g-row-light")).toHaveAttribute("data-on", "true");
+  await page.waitForTimeout(500);
+  await table.evaluate((el) => {
+    const w = window as unknown as { off: number };
+    const light = el.querySelector(".g-row-light")!;
+    w.off = 0;
+    const watch = () => {
+      const top = light.getBoundingClientRect().top;
+      w.off = Math.max(w.off, Math.min(...Array.from(el.querySelectorAll("tbody tr"), (row) => Math.abs(row.getBoundingClientRect().top - top))));
+      requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, 30);
+    await page.waitForTimeout(80);
+  }
+  await expect.poll(() => table.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  expect(await page.evaluate(() => (window as unknown as { off: number }).off)).toBeLessThan(2);
+});
+
+// Live Monitor has no controls of its own; the navigation and header are covered on the Overview.
+for (const [path, title] of pages.filter(([path]) => path !== "/live")) {
+  test(`every kind of control on ${title} moves on hover and on press`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Hover needs a mouse");
+    test.setTimeout(60_000);
+    await countMotion(page);
+    await page.goto(path);
+    await expect(heading(page, title)).toBeVisible();
+    await expect(page.locator(".g-loading")).toHaveCount(0);
+    await calm(page);
+    const scope = page.locator(path === "/" ? ".g-app" : "#main-content");
+    const kinds = new Map<string, Locator>();
+    for (const control of await scope.locator("button:enabled, a[href]:not(.g-skip), [role=switch]:enabled, input:enabled").all()) {
+      if (!await control.isVisible()) continue;
+      const kind = await control.evaluate((el) => `${el.tagName} ${el.className} in ${el.parentElement?.className}, ${el.getAttribute("aria-pressed") ?? el.getAttribute("data-state") ?? ""}`);
+      if (!kinds.has(kind)) kinds.set(kind, control);
+    }
+    const still: string[] = [];
+    const moves = (before: number) => expect.poll(() => motion(page), { timeout: 1500, intervals: [30] }).toBeGreaterThan(before).then(() => true, () => false);
+    for (const [kind, control] of kinds) {
+      await control.scrollIntoViewIfNeeded();
+      await page.mouse.move(1, 1);
+      await calm(page);
+      const atRest = await motion(page);
+      await control.hover();
+      if (!await moves(atRest)) still.push(`hover: ${kind}`);
+      await calm(page);
+      const hovered = await motion(page);
+      await page.mouse.down();
+      if (!await moves(hovered)) still.push(`press: ${kind}`);
+      // Released elsewhere: a press without a click, so the page stays as it is.
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      await page.keyboard.press("Escape");
+    }
+    expect(kinds.size).toBeGreaterThan(3);
+    expect(still).toEqual([]);
+  });
+}
+
+test("reduced motion keeps every state change but drops the movement", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await expect(heading(page, "Settings")).toBeVisible();
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(ui(page)).toHaveClass(/dark/);
+  const longest = await page.evaluate(() => Math.max(0, ...document.getAnimations().map((a) => Number(a.effect?.getComputedTiming().activeDuration ?? 0))));
+  expect(longest).toBeLessThanOrEqual(1);
+  await expect(page.locator(".g-ripple")).toHaveCount(0);
+});
+
+test("filters work from the keyboard and focus returns to the button", async ({ page }) => {
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Filters", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const model = page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: /^Model:/ });
+  await model.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "All models" })).toBeVisible();
+  await page.keyboard.type("qa-claude-s");
+  await expect(page.getByRole("menuitemradio", { name: /^qa-claude-s/ }).first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/model=qa-claude-s/);
+  await expect(model).toBeFocused();
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await expect(page).not.toHaveURL(/model=/);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
+test("a session opens in a drawer and closes back to its row", async ({ page }) => {
+  await page.goto("/sessions");
+  const row = page.getByRole("button", { name: "qa-dashboard" }).first();
+  await row.focus();
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "qa-dashboard" });
+  await expect(drawer.getByText("Models in this session")).toBeVisible();
+  const turn = drawer.locator("button[aria-expanded]").first();
+  await turn.click();
+  await expect(turn).toHaveAttribute("aria-expanded", "true");
+  await expect(drawer.getByRole("region", { name: "Requests in this turn" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(row).toBeFocused();
+});
+
+const speedLane = (page: Page, name: string) => page.getByRole("region", { name: `${name} speed` });
+const picture = (lane: Locator) => lane.locator("canvas").evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+
+test("a speed test runs in its own lane and ends on the measured value", async ({ page }) => {
+  await page.goto("/speedtest");
+  const codex = speedLane(page, "Codex");
+  const start = codex.getByRole("button", { name: "Run Codex test" });
+  await expect(start).toBeInViewport();
+  const claudeBefore = await speedLane(page, "Claude").getByRole("img").getAttribute("aria-label");
+  await start.click();
+  await expect(codex.getByRole("img", { name: "70.1 tokens per second, measured" })).toBeInViewport();
+  await expect(codex.locator(".g-gate-value strong")).toHaveText("70.1");
+  await expect(codex.getByText("Measured just now")).toBeVisible();
+  await expect(codex.getByRole("region", { name: "Streamed answer" })).toContainText("A glass surface bends light");
+  await expect(codex.getByRole("region", { name: "Streamed answer" })).toBeInViewport({ ratio: 1 });
+  await expect(codex.locator(".g-gate-facts")).toContainText("512");
+  await expect(speedLane(page, "Claude").getByRole("img", { name: claudeBefore! })).toBeVisible();
+});
+
+test("a past speed test can be sent through its lane by mouse and by keyboard", async ({ page }) => {
+  await page.goto("/speedtest");
+  const shows = page.getByRole("button", { name: /^Show (Codex|Claude) test, / });
+  await expect(shows).toHaveCount(7);
+  await page.getByRole("button", { name: "Show all 14 tests" }).click();
+  await expect(shows).toHaveCount(13);
+  const parts = async (row: Locator) => /^Show (\w+) test, ([\d.]+) tokens/.exec((await row.getAttribute("aria-label"))!)!;
+  const [, byMouse, speed] = await parts(shows.nth(2));
+  await shows.nth(2).click();
+  await expect(shows.nth(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(shows.first()).toHaveAttribute("aria-pressed", "false");
+  await expect(speedLane(page, byMouse).locator(".g-gate-value strong")).toHaveText(speed);
+  const [, byKey, next] = await parts(shows.nth(5));
+  await shows.nth(5).focus();
+  await page.keyboard.press("Enter");
+  await expect(speedLane(page, byKey).locator(".g-gate-value strong")).toHaveText(next);
+});
+
+test("the token stream moves, and stops when asked", async ({ page }) => {
+  await page.goto("/speedtest");
+  const codex = speedLane(page, "Codex");
+  await expect(codex.locator(".g-gate-value strong")).toHaveText("66.7");
+  const before = await picture(codex);
+  await expect.poll(() => picture(codex)).not.toBe(before);
+  await page.getByRole("button", { name: "Pause motion" }).click();
+  await expect(page.getByRole("button", { name: "Resume motion" })).toBeVisible();
+  const paused = await picture(codex);
+  await page.waitForTimeout(300);
+  expect(await picture(codex)).toBe(paused);
+});
+
+test("with reduced motion the stream is a still picture", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/speedtest");
+  const codex = speedLane(page, "Codex");
+  await expect(codex.locator(".g-gate-value strong")).toHaveText("66.7");
+  await expect(page.getByRole("button", { name: "Pause motion" })).toHaveCount(0);
+  await expect(codex.getByText("Signed in")).toBeVisible();
+  // Loading may still move the layout once; after that nothing changes on its own.
+  await expect.poll(async () => {
+    const before = await picture(codex);
+    await page.waitForTimeout(300);
+    return await picture(codex) === before;
+  }).toBe(true);
+});
+
+test("without a speed test the lanes show no reading, never zero", async ({ page }) => {
+  await page.route(/\/speedtest\/runs(\?|$)/, (route) => route.fulfill({ json: { items: [] } }));
+  await page.goto("/speedtest");
+  for (const name of ["Codex", "Claude"]) {
+    const lane = speedLane(page, name);
+    await expect(lane.getByText("No test yet")).toBeVisible();
+    await expect(lane.getByRole("img", { name: "No reading" })).toHaveText("—");
+    await expect(lane.locator(".g-gate-facts dd")).toHaveText(["N/A", "N/A", "N/A", "N/A"]);
+  }
+  await expect(page.getByText("No tests yet")).toBeVisible();
+});
+
+test("signing in from Settings opens one window and notices when it is done", async ({ page }) => {
+  const opened: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/cli-login/")) opened.push(new URL(r.url()).pathname); });
+  await page.goto("/settings");
+  const claude = page.getByRole("group", { name: "Claude sign-in" });
+  await expect(claude).toContainText("Not signed in");
+  await expect(page.getByRole("group", { name: "Codex sign-in" })).toContainText("Signed in");
+  await claude.getByRole("button", { name: "Sign in to Claude" }).click();
+  await expect(claude).toContainText("Sign-in window open");
+  await expect(claude.getByRole("button")).toBeDisabled();
+  await expect(claude).toContainText("Signed in", { timeout: 10_000 });
+  await expect(claude.getByRole("button", { name: "Sign in again" })).toBeEnabled();
+  expect(opened).toEqual(["/api/v1/cli-login/claude"]);
+});
+
+test("Speed Test offers the same sign-in where the start button would be", async ({ page }) => {
+  await page.goto("/speedtest");
+  await speedLane(page, "Claude").getByRole("button", { name: "Sign in to Claude" }).click();
+  await expect(page.getByRole("button", { name: "Waiting for sign-in" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Run Claude test" })).toBeEnabled({ timeout: 10_000 });
+});
+
+test("sign-in asks for one restart when the running backend is older than the page", async ({ page }) => {
+  await page.route("**/api/v1/cli-login*", (route) => route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+  await page.goto("/settings");
+  await expect(page.getByText("Restart it once to turn on sign-in")).toBeVisible();
+  await page.goto("/speedtest");
+  await expect(page.getByRole("button", { name: "Run Codex test" })).toBeEnabled();
+});
+
+test("the classic interface has the same sign-in", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("aium.ui", "classic"));
+  await page.goto("/settings");
+  const claude = page.getByRole("group", { name: "Claude sign-in" });
+  await claude.getByRole("button", { name: "Sign in to Claude" }).click();
+  await expect(claude).toContainText("Signed in", { timeout: 10_000 });
+});
+
+test("values a provider does not report stay N/A, never zero", async ({ page }) => {
+  await page.goto("/analytics?provider=codex");
+  const parts = page.locator(".g-page").getByText("Cache write", { exact: true }).last().locator("xpath=ancestor::*[self::div or self::li][1]");
+  await expect(parts).toContainText("N/A");
+});

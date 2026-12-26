@@ -1,0 +1,154 @@
+/* Colour, type and material values of the liquid glass interface. Classic keeps the values in index.css. */
+html[data-ui="glass"] {
+  --background: #e6ecf2;
+  --foreground: #12202e;
+  --card: #f7f9fb;
+  --card-foreground: #12202e;
+  --popover: #f9fbfc;
+  --popover-foreground: #12202e;
+  --primary: #12202e;
+  --primary-foreground: #f4f8fb;
+  --secondary: rgb(18 32 46 / 6%);
+  --secondary-foreground: #12202e;
+  --muted: rgb(18 32 46 / 6%);
+  --muted-foreground: #46586a;
+  --accent: rgb(18 32 46 / 8%);
+  --accent-foreground: #12202e;
+  --destructive: #b8301a;
+  --border: rgb(18 32 46 / 12%);
+  --input: rgb(18 32 46 / 16%);
+  --ring: #12202e;
+  --grid: rgb(18 32 46 / 9%);
+
+  /* Validated for colour-blind separation and contrast on the chart surface, in this order. */
+  --codex: #0a7fc2;
+  --claude: #d9730d;
+  --codex-soft: rgb(10 127 194 / 12%);
+  --claude-soft: rgb(217 115 13 / 12%);
+  --chart-1: #0a7fc2;
+  --chart-2: #d9730d;
+  --chart-3: #009c86;
+  --chart-4: #b98300;
+  --chart-5: #cf5a92;
+  --chart-6: #2b8a35;
+  --measured: #1a7340;
+  --estimated: #12202e;
+  --partial: #935600;
+  --unavailable: #6b7b8a;
+
+  --plot-surface: #f4f7fa;
+  --sheet: rgb(250 252 253 / 62%);
+  --sheet-rim: rgb(255 255 255 / 80%);
+  --tint: rgb(255 255 255 / 34%);
+  --tint-strong: rgb(250 252 254 / 66%);
+  --rim: rgb(255 255 255 / 95%);
+  --rim-low: rgb(255 255 255 / 45%);
+  --edge: rgb(18 32 46 / 10%);
+  --trough: rgb(18 32 46 / 8%);
+  --thumb: rgb(18 32 46 / 46%);
+  --thumb-near: rgb(18 32 46 / 72%);
+  --well: rgb(255 255 255 / 46%);
+  --drop: rgb(255 255 255 / 92%);
+  --glint: rgb(255 255 255 / 75%);
+  --cast: 0 1px 2px rgb(24 44 66 / 8%), 0 14px 34px -14px rgb(24 44 66 / 30%);
+  --scrim: rgb(214 224 234 / 55%);
+  --light-codex: #86cdf2;
+  --light-claude: #f8c48b;
+  --light-core: 88%;
+  color-scheme: light;
+}
+
+html[data-ui="glass"].dark {
+  --background: #0a0f15;
+  --foreground: #e9f0f6;
+  --card: #151c25;
+  --card-foreground: #e9f0f6;
+  --popover: #1a222c;
+  --popover-foreground: #e9f0f6;
+  --primary: #e9f0f6;
+  --primary-foreground: #0d141c;
+  --secondary: rgb(233 240 246 / 7%);
+  --secondary-foreground: #e9f0f6;
+  --muted: rgb(233 240 246 / 7%);
+  --muted-foreground: #9fb0bf;
+  --accent: rgb(233 240 246 / 10%);
+  --accent-foreground: #e9f0f6;
+  --destructive: #ff8a75;
+  --border: rgb(233 240 246 / 12%);
+  --input: rgb(233 240 246 / 18%);
+  --ring: #e9f0f6;
+  --grid: rgb(233 240 246 / 9%);
+
+  --codex: #3a9fd8;
+  --claude: #e0762e;
+  --codex-soft: rgb(58 159 216 / 16%);
+  --claude-soft: rgb(224 118 46 / 16%);
+  --chart-1: #3a9fd8;
+  --chart-2: #e0762e;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --measured: #5fd08d;
+  --estimated: #e9f0f6;
+  --partial: #f0b35a;
+  --unavailable: #8191a0;
+
+  --plot-surface: #141a22;
+  --sheet: rgb(22 30 40 / 66%);
+  --sheet-rim: rgb(255 255 255 / 9%);
+  --tint: rgb(28 38 50 / 42%);
+  --tint-strong: rgb(24 32 42 / 74%);
+  --rim: rgb(255 255 255 / 34%);
+  --rim-low: rgb(255 255 255 / 12%);
+  --edge: rgb(0 0 0 / 40%);
+  --trough: rgb(255 255 255 / 9%);
+  --thumb: rgb(255 255 255 / 34%);
+  --thumb-near: rgb(255 255 255 / 66%);
+  --well: rgb(8 12 18 / 34%);
+  --drop: rgb(255 255 255 / 17%);
+  --glint: rgb(255 255 255 / 16%);
+  --cast: 0 1px 2px rgb(0 0 0 / 30%), 0 18px 40px -16px rgb(0 0 0 / 75%);
+  --scrim: rgb(5 8 12 / 60%);
+  --light-codex: #12679c;
+  --light-claude: #8f4a17;
+  --light-core: 74%;
+  color-scheme: dark;
+}
+
+html[data-ui="glass"] {
+  --type: "Bahnschrift", "DIN Alternate", "Inter Variable", "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --lead: cubic-bezier(.16, 1, .3, 1);
+  --trail: cubic-bezier(.5, 0, .15, 1);
+  /* A lightly damped spring: overshoots once by about 6% and settles. */
+  --spring: linear(0, .013, .049 3.2%, .194, .383 10.6%, .732 17.4%, .88 21%, .986, 1.046 28.4%, 1.062, 1.063, 1.058 37.2%, 1.02 45.6%, 1.003 51.6%, .996 59.4%, .999 74%, 1);
+}
+
+html[data-ui="glass"] body {
+  font-family: var(--type);
+  font-feature-settings: normal;
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--background);
+}
+
+html[data-ui="glass"] :where(button, a, input, select, summary, [tabindex], [role="combobox"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+html[data-ui="glass"] [data-slot="tooltip-content"] {
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+html[data-ui="glass"] .recharts-text { font-size: 12px; font-family: var(--type); }
+html[data-ui="glass"] .recharts-cartesian-axis-tick-value { font-variant-numeric: tabular-nums; }
+html[data-ui="glass"] ::selection { background: color-mix(in srgb, var(--codex) 30%, transparent); }
+
+/* Theme and interface changes open as one circle; the two snapshots must not cross-fade underneath. */
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

@@ -1,0 +1,121 @@
+# AI Usage Monitor
+
+Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、TPS、模型对比和可观察额度。只读本机日志，默认无需 API Key、不联网、不保存 prompts / 代码 / 凭据。设计与验收标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，开发规则见 [AGENTS.md](AGENTS.md)，日志字段契约见 [docs/data-sources.md](docs/data-sources.md)。
+
+## 结构
+
+```text
+backend/    Python 3.12 · FastAPI · SQLite (WAL) · watchdog   采集、去重、统计、REST/WebSocket
+frontend/   React · TypeScript · Vite · Tailwind CSS · shadcn/ui · Recharts   七页面 Dashboard
+tests/fixtures/golden/   合成 Golden Dataset（JSONL）与人工计算的 expected.json
+docs/       数据源与 Adapter 契约
+```
+
+数据流：Provider JSONL →（只读、按字节 offset 增量读取）Adapter → Normalization（去重 / 修订 / 来源优先级）→ SQLite（事实 + 来源映射 + checkpoint 同一事务）→ Analytics → FastAPI → Dashboard。WebSocket 只推送已提交的 revision，页面通过 REST 重新读取，断线重连不会重复累计。
+
+## Dashboard
+
+提供 Overview、Live Monitor、Token Analytics、Model Benchmark、Speed Test、Sessions 和 Settings 七个页面，有两个可切换的界面版本，读取相同的 API、筛选和缓存：
+
+| 版本 | 外观 | 切换到另一版 |
+| --- | --- | --- |
+| Liquid glass（默认） | 顶部横向玻璃导航（宽度 1000 px 及以下移到底部）、右上角悬浮工具栏、每页一个主图区 | 工具栏最右的按钮，或 Settings → Appearance → Interface |
+| Classic | 悬浮 Header、底部胶囊导航、统一圆角卡片 | Header 最右的按钮，或 Settings → Interface |
+
+首次打开默认浅色。界面版本（`aium.ui`）与主题（`aium.theme`）保存在本机浏览器；切换版本、主题或页面都保留 Provider / Project / Model 筛选。两个版本都支持键盘焦点、Skip to content、safe area 与 reduced motion。
+
+新版代码在 `frontend/src/glass/`，与旧版共用 `frontend/src/lib/` 和 `frontend/src/hooks/` 中的数据处理，因此两版数字一致：
+
+- 液态玻璃由 `liquid.ts` 按每个面板的实际尺寸生成位移贴图，通过 SVG filter 折射背后的内容。只有 Chromium（Chrome、Edge）支持，其他浏览器显示磨砂玻璃；系统开启“减少透明度”时改为不透明面板。
+- 动效使用 CSS、Web Animations 与 View Transitions，没有新增依赖。系统开启“减少动态效果”时直接到达结果，不播放移动。
+- 蓝色只代表 Codex，琥珀色只代表 Claude；控件使用中性色，数据质量用填充程度表示。
+
+统计结果按已提交 revision、设置和筛选条件复用，最多保留 30 秒；相同请求合并计算，重统计串行执行；连续 revision 的重算间隔至少 2 秒，等待后读取最新版本，期间先显示最近一次有效结果并自动补齐；Live / 项目列表使用独立队列。Live 缓存最多 1 秒。实时通知合并为约 2.5 秒一次的后台刷新，当前请求完成后再补齐期间发生的更新；页面切换保留已有数据，返回窗口不会触发全量重查。数据库仍是事实来源，不改变 Token / TPS 计算或启用额外采集。
+
+## 运行
+
+前置：Python 3.12（建议 python.org 安装版）、[uv](https://docs.astral.sh/uv/)、Node.js 22+。
+
+日常使用（先在 `backend` 运行一次 `uv sync`，在 `frontend` 运行 `npm install` 与 `npm run build`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1
+powershell -ExecutionPolicy Bypass -File scripts\stop.ps1
+```
+
+桌面快捷方式（双击不出现任何 PowerShell / 终端窗口）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
+```
+
+它在桌面创建（或替换同名的）`AI Usage Monitor.lnk`，目标是 `backend\.venv\Scripts\pythonw.exe -m ai_usage_monitor launch --browser chrome`，图标为 `frontend\public\app.ico`。快捷方式与 `start.ps1` 指定 Chrome App 模式；未安装 Chrome 会明确提示。CLI 的 `launch --browser auto` 按 Chrome、Edge、默认浏览器依次选择，`--browser edge` 可指定 Edge。每次打开携带构建标识与本次导航标识，HTML 禁止缓存，避免复用仍显示旧界面的页面。
+
+`launch` 没有控制台：实例已在运行（身份校验通过）时只打开 Dashboard，否则在 8000–8020 中选空闲端口后台启动后端；出错时用消息框提示。
+
+`start.ps1` 先通过 `instance.json` + `/api/v1/health` 确认本应用实例是否已在运行，是则只打开 Dashboard；否则在后台启动后端并用 Chrome App 模式打开。端口 8000 被其他程序占用且未指定 `-Port` 时自动改用 8001–8020 中的空闲端口。关闭 Dashboard 不会停止采集。`stop.ps1` 校验实例身份后通过 API 完整退出；两个脚本都不会按 PID 或端口结束任何进程。Dashboard 右上角状态菜单与 Settings 提供 **Restart backend**：先停止采集并提交 checkpoint、释放实例锁，再用相同参数启动新进程。
+
+```bash
+cd backend
+uv sync
+uv run python -m ai_usage_monitor serve
+```
+
+默认监听 `127.0.0.1:8000`，数据库与运行数据写入 `%LOCALAPPDATA%\AIUsageMonitor-CC\`（`--data-dir` 可改；升级继续使用既有数据目录）。已构建的前端（`frontend/dist`）会由后端同源提供。
+
+若 Windows 应用程序控制策略阻止 uv 托管的 Python（导入 `_ssl` 失败），改用已签名的系统 Python 创建环境：`uv venv --python <python.org 的 python.exe>` 后再 `uv sync`。
+
+开发前端（Vite 代理 `/api` 到后端）：
+
+```bash
+cd backend
+uv run python -m ai_usage_monitor --data-dir .data serve --port 8710 --dev-origin http://127.0.0.1:5710
+```
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+一次性导入（不启动服务）：`uv run python -m ai_usage_monitor scan`。
+
+## 检查
+
+| 检查 | 命令 |
+| --- | --- |
+| 后端测试 | `cd backend && uv run pytest` |
+| 后端 lint / 格式 | `uv run ruff check .`、`uv run ruff format --check .` |
+| 后端类型 | `uv run mypy` |
+| 前端单元测试 | `cd frontend && npx vitest run` |
+| 前端浏览器回归 | `npm run e2e` |
+| 前端 lint / 类型 / 构建 | `npm run lint`、`npm run typecheck`、`npm run build` |
+
+Playwright 自动启动独立的 Loopback 后端与 Vite，使用 `backend/.data-ui-qa` 空数据库并传入 `--no-collect`，不读取真实日志、不运行实际模型测速。回归覆盖 360、390、768、1024、1440 px、两种界面版本、两种主题及导航 / 筛选 / 键盘操作。`glass.spec.ts` 使用 `e2e/fixtures.ts` 的合成数据检查新版，包括折射和每类控件的动效；其余 spec 检查 Classic。
+
+可用环境变量调整：`AIUM_E2E_CHANNEL=chrome`（或 `msedge`）使用已安装的浏览器，不需下载 Playwright 自带的浏览器；`AIUM_E2E_PORT`、`AIUM_E2E_API_PORT` 与 `AIUM_E2E_DATA_DIR` 让多组测试同时运行，每组需使用不同的端口和数据目录。
+
+Golden Dataset 修改方法：编辑 `tests/fixtures/golden/build_fixtures.py` 后运行它重新生成 JSONL，并手工更新 `expected.json`（期望值不能由被测实现生成）。
+
+## Speed Test
+
+Dashboard 的 Speed Test 页面在你点击时（或开启默认关闭的每日定时后）通过本机已登录的 Codex / Claude CLI 发送一个固定的合成提示词，实时显示流式输出并测量 TTFT、Streaming / Generation / End-to-End TPS。每次测试会消耗少量额度；生成文本不保存。
+
+新版界面里 Codex 与 Claude 各有一条流道，每个光点是一个 token，按所选那次测试的实测平均速度重放：越密表示越快。这是重放，不是实时监控；测试进行中显示的是按已收到字符估算的速度，并标为 Live estimate。没有测试记录时流道为空并显示 N/A。**Pause motion** 可以停住画面，系统开启“减少动态效果”时只显示静止的一刻。
+
+细节见 [docs/data-sources.md](docs/data-sources.md#主动测速speed-test)。
+
+### 登录 CLI
+
+测速使用 CLI 自己的登录；Claude Desktop 的登录不会共享给独立 CLI，登录过期后需重新登录。不需要打开终端：
+
+- **Settings → CLI sign-in** 显示两个 CLI 是否已登录，按 **Sign in** 会打开一个小窗口和浏览器，在官方页面登录后窗口自动关闭，页面随即更新。Speed Test 页在未登录时也有同一个按钮。
+- 也可以直接双击 `scripts\login.bat`，按 1（Codex）或 2（Claude Code）。
+
+`login.bat` 只启动官方命令 `codex login` 或 `claude auth login`，凭据由 CLI 自己保存。本应用不接触密码或 Token，只向 CLI 查询“是否已登录”（`codex login status`、`claude auth status`）。
+
+## 隐私与安全
+
+- 只读取已知产品目录（`~/.codex/sessions`、`~/.codex/archived_sessions`、`~/.claude/projects`，或 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` 指定位置）中的 `*.jsonl` 与 Codex 压缩归档 `*.jsonl.zst`，不修改、不删除原始日志。
+- 数据库只保存白名单元数据：ID、时间、模型 / Effort / speed、Token 计数、工作目录（仅本机使用；导出不含路径）。
+- 服务只绑定 Loopback，校验 Host / Origin；修改类请求需要 Dashboard 自定义请求头；错误记录只含类别和行号。

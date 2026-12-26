@@ -1,0 +1,5 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# cmd.exe needs CRLF to find labels reliably.
+*.bat text eol=crlf

@@ -1,0 +1,179 @@
+"""Deterministic stand-ins for the Codex app-server and Claude stream-json CLIs (speed test tests).
+
+Usage: python fake_cli.py codex [mode] app-server     |    python fake_cli.py claude [mode] -p ...
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+
+def out(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def codex(mode: str) -> None:
+    for raw in sys.stdin:
+        msg = json.loads(raw)
+        method = msg.get("method")
+        if method == "initialize":
+            out({"id": msg["id"], "result": {"userAgent": "fake"}})
+        elif method == "thread/start":
+            out({"id": msg["id"], "result": {"thread": {"id": "thr-1"}, "model": "gpt-fake"}})
+        elif method == "turn/start":
+            out({"id": msg["id"], "result": {"turn": {"id": "turn-1", "items": [], "status": "inProgress"}}})
+            # A server -> client approval request must be declined by the speed test.
+            out({"id": 99, "method": "item/commandExecution/requestApproval", "params": {}})
+            time.sleep(0.05)
+            for _ in range(5):
+                out(
+                    {
+                        "method": "item/reasoning/summaryTextDelta",
+                        "params": {
+                            "delta": "think " * 4,
+                            "itemId": "r",
+                            "summaryIndex": 0,
+                            "threadId": "thr-1",
+                            "turnId": "turn-1",
+                        },
+                    }
+                )
+                time.sleep(0.02)
+            if mode == "retry":
+                for i in range(5):
+                    out(
+                        {
+                            "method": "item/agentMessage/delta",
+                            "params": {"delta": f"lost{i} ", "itemId": "m0", "threadId": "thr-1", "turnId": "turn-1"},
+                        }
+                    )
+                out(
+                    {
+                        "method": "error",
+                        "params": {
+                            "error": {"message": "stream disconnected before completion; retrying 1/5"},
+                            "threadId": "thr-1",
+                            "turnId": "turn-1",
+                            "willRetry": True,
+                        },
+                    }
+                )
+                time.sleep(0.1)
+            if mode == "fail":
+                out(
+                    {
+                        "method": "turn/completed",
+                        "params": {
+                            "threadId": "thr-1",
+                            "turn": {
+                                "id": "turn-1",
+                                "items": [],
+                                "status": "failed",
+                                "error": {"message": "model overloaded"},
+                            },
+                        },
+                    }
+                )
+                return
+            for i in range(40):
+                out(
+                    {
+                        "method": "item/agentMessage/delta",
+                        "params": {"delta": f"word{i} " * 3, "itemId": "m", "threadId": "thr-1", "turnId": "turn-1"},
+                    }
+                )
+                time.sleep(0.015)
+            out(
+                {
+                    "method": "thread/tokenUsage/updated",
+                    "params": {
+                        "threadId": "thr-1",
+                        "turnId": "turn-1",
+                        "tokenUsage": {
+                            "last": {
+                                "inputTokens": 1000,
+                                "cachedInputTokens": 0,
+                                "outputTokens": 300,
+                                "reasoningOutputTokens": 100,
+                                "totalTokens": 1300,
+                            },
+                            "total": {
+                                "inputTokens": 1000,
+                                "cachedInputTokens": 0,
+                                "outputTokens": 300,
+                                "reasoningOutputTokens": 100,
+                                "totalTokens": 1300,
+                            },
+                        },
+                    },
+                }
+            )
+            out(
+                {
+                    "method": "turn/completed",
+                    "params": {"threadId": "thr-1", "turn": {"id": "turn-1", "items": [], "status": "completed"}},
+                }
+            )
+        elif msg.get("id") == 99:
+            assert "error" in msg  # declined
+        if mode == "hang" and method == "turn/start":
+            time.sleep(60)
+
+
+def claude(mode: str) -> None:
+    out({"type": "system", "subtype": "init", "model": "claude-fake", "tools": []})
+    if mode == "nologin":
+        out({"type": "result", "is_error": True, "result": "Not logged in · Please run /login", "usage": {}})
+        return
+    if mode == "expired":
+        text = "Failed to authenticate: OAuth session expired and could not be refreshed"
+        out({"type": "result", "is_error": True, "result": text, "usage": {}})
+        return
+    if mode == "ratelimit":
+        out(
+            {
+                "type": "result",
+                "is_error": True,
+                "result": "You've hit your session limit · resets 11:50pm",
+                "usage": {},
+            }
+        )
+        return
+    out({"type": "system", "subtype": "status", "status": "requesting"})
+    time.sleep(0.05)
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {"input_tokens": 10}}}})
+    for i in range(30):
+        out(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": f"token{i} "},
+                },
+            }
+        )
+        time.sleep(0.015)
+    out({"type": "stream_event", "event": {"type": "message_delta", "usage": {"output_tokens": 120}}})
+    out({"type": "stream_event", "event": {"type": "message_stop"}})
+    out(
+        {
+            "type": "result",
+            "is_error": False,
+            "result": "x",
+            "usage": {
+                "input_tokens": 10,
+                "cache_read_input_tokens": 5,
+                "output_tokens": 120,
+                "output_tokens_details": {"thinking_tokens": 0},
+            },
+        }
+    )
+
+
+if __name__ == "__main__":
+    provider, mode = sys.argv[1], sys.argv[2]
+    codex(mode) if provider == "codex" else claude(mode)

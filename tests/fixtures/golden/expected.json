@@ -1,0 +1,86 @@
+{
+  "_comment": "Hand-computed from build_fixtures.py. Codex: cached ⊂ input, reasoning ⊂ output, processed = input + output. Claude: processed = fresh + cache read + cache creation + output.",
+  "codex": {
+    "facts": 6,
+    "requests": 3,
+    "processed_total": 3330,
+    "input": 2850,
+    "fresh_input": 1350,
+    "cache_read": 1500,
+    "cache_write": 0,
+    "output": 480,
+    "reasoning": 160,
+    "_derivation": {
+      "resp-a1": "in 1000 (read 600) out 200 (reasoning 80) = 1200",
+      "resp-a2": "in 800 (read 500) out 100 (reasoning 40) = 900",
+      "tc B #1": "delta in 300 (read 100) out 50 (reasoning 10) = 350",
+      "tc B #2": "delta in 400 (read 200) out 70 (reasoning 20) = 470",
+      "tc C #1": "fork, inherited baseline 2100; only last response counted: in 300 (read 100) out 50 (reasoning 10) = 350",
+      "resp-d1": "subagent in 50 out 10 = 60",
+      "ignored": "archived copy of A, repeated snapshots, zero snapshot, compacted copy"
+    }
+  },
+  "codex_pending": { "facts": 1, "processed_total": 120, "_why": "fork counter decreased from 2100 to 100" },
+  "claude": {
+    "facts": 5,
+    "requests": 5,
+    "processed_total": 3152,
+    "input": 480,
+    "fresh_input": 480,
+    "cache_read": 1700,
+    "cache_write": 300,
+    "processed_input": 2480,
+    "output": 672,
+    "reasoning": 15,
+    "reasoning_missing": 3,
+    "_derivation": {
+      "msg_A": "fresh 300 + read 1000 + write 200 + out 400 (revised from 12) = 1900",
+      "msg_B": "fresh 100 + read 200 + out 200 = 500 (repeated in resumed session R, counted once)",
+      "msg_C": "fresh 10 + out 2 = 12 (tiny but final: end_turn)",
+      "msg_D": "fresh 50 + read 500 + out 30 = 580, thinking 0",
+      "msg_E": "subagent fresh 20 + write 100 + out 40 = 160, thinking 15",
+      "ignored": "synthetic 429 message"
+    }
+  },
+  "all": { "processed_total": 6482, "output": 1152 },
+  "cache_hit_rate": { "codex": 0.5263157894736842, "claude": 0.6854838709677419 },
+  "sessions": {
+    "codex:aaaaaaaa-0000-4000-8000-00000000000a": { "processed_total": 2100, "is_subagent": false },
+    "codex:dddddddd-0000-4000-8000-00000000000d": { "processed_total": 60, "is_subagent": true, "parent": "codex:aaaaaaaa-0000-4000-8000-00000000000a" },
+    "claude:51515151-0000-4000-8000-000000000051": { "processed_total": 2412, "is_subagent": false },
+    "claude:51515151-0000-4000-8000-000000000051/x1": { "processed_total": 160, "is_subagent": true, "parent": "claude:51515151-0000-4000-8000-000000000051" },
+    "claude:52525252-0000-4000-8000-000000000052": { "processed_total": 580, "is_subagent": false }
+  },
+  "models": {
+    "codex|gpt-test-sol": { "output": 250, "_why": "resp-a1 200 + fork tc 50" },
+    "codex|gpt-test-luna": { "output": 100 },
+    "codex|gpt-test-old": { "output": 120 },
+    "codex|codex-test-review": { "output": 10 },
+    "claude|claude-test-opus": { "output": 672 }
+  },
+  "turn_tps": {
+    "codex:turn-a1": { "tps": 20.0, "quality": "Measured", "ttft_ms": 1500, "model": "gpt-test-sol", "effort": "high", "speed": "priority" },
+    "codex:turn-a2": { "tps": 25.0, "quality": "Measured", "ttft_ms": 800, "model": "gpt-test-luna", "effort": "low" },
+    "codex:turn-b1": { "tps": 20.0, "quality": "Measured", "ttft_ms": null, "model": "gpt-test-old" },
+    "codex:turn-c1": { "tps": 10.0, "quality": "Partial" },
+    "codex:turn-d1": { "tps": 5.0, "quality": "Measured", "ttft_ms": 400 },
+    "claude:51515151-0000-4000-8000-000000000051:p1": { "tps": 15.0, "quality": "Estimated" },
+    "claude:51515151-0000-4000-8000-000000000051:p3": { "tps": 0.6666666666666666, "quality": "Estimated" },
+    "claude:51515151-0000-4000-8000-000000000051/x1:p5": { "tps": 8.0, "quality": "Estimated" },
+    "claude:52525252-0000-4000-8000-000000000052:p4": { "tps": 3.0, "quality": "Estimated" }
+  },
+  "request_tps": {
+    "_derivation": "boundary = latest of task_started / non-model item completion before first output; first = earliest Reasoning/AgentMessage start; end = usage record line time",
+    "codex:resp:resp-a1": { "generation": 30.76923076923077, "request": 25.641025641025642, "ttft_ms": 1300, "quality": "Estimated", "_why": "200 / (10.0 - 3.5) s; 200 / (10.0 - 2.2) s; 3.5 - 2.2" },
+    "codex:resp:resp-a2": { "generation": 50.0, "request": 33.333333333333336, "ttft_ms": 1000, "quality": "Estimated", "_why": "100 / (63.0 - 61.0) s; 100 / (63.0 - 60.0) s; 61.0 - 60.0" },
+    "codex:resp:resp-d1": null
+  },
+  "turn_status": {
+    "claude:51515151-0000-4000-8000-000000000051:p2": "interrupted"
+  },
+  "rate_limits": {
+    "codex|codex|plus|300": { "used_percent": 42.0 },
+    "codex|codex|plus|10080": { "used_percent": 10.0 },
+    "claude|five_hour|account|300": { "used_percent": null, "status": "rejected" }
+  }
+}
