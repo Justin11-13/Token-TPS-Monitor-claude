@@ -21,12 +21,12 @@ export default defineConfig({
     channel,
     trace: "retain-on-failure",
   },
+  // Windows desktop windows only: maximized, a small laptop, then half of a 1080p screen at 125% and at 150% scaling.
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } },
     { name: "laptop", use: { ...devices["Desktop Chrome"], viewport: { width: 1024, height: 768 } } },
-    { name: "tablet", use: { ...devices["Desktop Chrome"], viewport: { width: 768, height: 1024 } } },
-    { name: "mobile", use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
-    { name: "compact", use: { ...devices["Desktop Chrome"], viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true } },
+    { name: "half", use: { ...devices["Desktop Chrome"], viewport: { width: 768, height: 780 } } },
+    { name: "half-scaled", use: { ...devices["Desktop Chrome"], viewport: { width: 640, height: 640 } } },
   ],
   webServer: [
     {

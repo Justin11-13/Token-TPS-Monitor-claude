@@ -1,6 +1,6 @@
 # AI Usage Monitor
 
-Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、TPS、模型对比和可观察额度。只读本机日志，默认无需 API Key、不联网、不保存 prompts / 代码 / 凭据。设计与验收标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，开发规则见 [AGENTS.md](AGENTS.md)，日志字段契约见 [docs/data-sources.md](docs/data-sources.md)。
+Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、TPS、模型对比和可观察额度。只有 Windows 桌面版，没有手机版本。只读本机日志，默认无需 API Key、不联网、不保存 prompts / 代码 / 凭据。设计与验收标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，开发规则见 [AGENTS.md](AGENTS.md)，日志字段契约见 [docs/data-sources.md](docs/data-sources.md)。
 
 ![Overview 页面，图中为合成的演示数据](docs/images/overview.png)
 
@@ -42,7 +42,7 @@ release/    已构建的 AI-Usage-Monitor.exe
 
 提供 Overview、Live Monitor、Token Analytics、Model Benchmark、Speed Test、Sessions 和 Settings 七个页面，使用液态玻璃界面：顶部横向玻璃导航（宽度 1000 px 及以下移到底部）、右上角悬浮工具栏、每页一个主图区。
 
-首次打开默认浅色，主题（`aium.theme`）保存在本机浏览器；切换主题或页面都保留 Provider / Project / Model 筛选。支持键盘焦点、Skip to content、safe area 与 reduced motion。
+首次打开默认浅色，主题（`aium.theme`）保存在本机浏览器；切换主题或页面都保留 Provider / Project / Model 筛选。支持键盘焦点、Skip to content 与 reduced motion，适配 640 px 及以上的窗口宽度，包括 Windows 半屏分屏。
 
 页面代码在 `frontend/src/glass/`，数据处理在 `frontend/src/lib/` 和 `frontend/src/hooks/`：
 
@@ -128,7 +128,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1
 | 前端浏览器回归 | `npm run e2e` |
 | 前端 lint / 类型 / 构建 | `npm run lint`、`npm run typecheck`、`npm run build` |
 
-Playwright 自动启动独立的 Loopback 后端与 Vite，使用 `backend/.data-ui-qa` 空数据库并传入 `--no-collect`，不读取真实日志、不运行实际模型测速。回归覆盖 360、390、768、1024、1440 px、两种主题及导航 / 筛选 / 键盘操作。`glass.spec.ts` 使用 `e2e/fixtures.ts` 的合成数据检查各页面，包括折射和每类控件的动效；`intelligence.spec.ts` 检查智能测试；`navigation.spec.ts` 检查空数据库下的页面。
+Playwright 自动启动独立的 Loopback 后端与 Vite，使用 `backend/.data-ui-qa` 空数据库并传入 `--no-collect`，不读取真实日志、不运行实际模型测速。回归覆盖 640、768、1024、1440 px 的窗口宽度、两种主题及导航 / 筛选 / 键盘操作。`glass.spec.ts` 使用 `e2e/fixtures.ts` 的合成数据检查各页面，包括折射和每类控件的动效；`intelligence.spec.ts` 检查智能测试；`navigation.spec.ts` 检查空数据库下的页面。
 
 可用环境变量调整：`AIUM_E2E_CHANNEL=chrome`（或 `msedge`）使用已安装的浏览器，不需下载 Playwright 自带的浏览器；`AIUM_E2E_PORT`、`AIUM_E2E_API_PORT` 与 `AIUM_E2E_DATA_DIR` 让多组测试同时运行，每组需使用不同的端口和数据目录。
 

@@ -149,8 +149,7 @@ test("turning a page never makes the window scroll sideways", async ({ page }) =
   expect(await page.evaluate(() => (window as unknown as { widest: number }).widest)).toBeLessThanOrEqual(1);
 });
 
-test("a long list scrolls under a bar that takes no width, grows near the pointer and can be dragged", async ({ page }, info) => {
-  test.skip(info.project.use.hasTouch === true, "Touch screens drag the list itself");
+test("a long list scrolls under a bar that takes no width, grows near the pointer and can be dragged", async ({ page }) => {
   await page.goto("/live");
   const list = page.getByRole("region", { name: "Recently completed turns" });
   await list.scrollIntoViewIfNeeded();
@@ -175,8 +174,7 @@ test("a long list scrolls under a bar that takes no width, grows near the pointe
   await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
-test("the row highlight stays on a row while the table scrolls under a resting pointer", async ({ page }, info) => {
-  test.skip(info.project.use.hasTouch === true, "There is no resting pointer on a touch screen");
+test("the row highlight stays on a row while the table scrolls under a resting pointer", async ({ page }) => {
   await page.goto("/live");
   const table = page.getByRole("region", { name: "Latest responses" });
   await table.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -204,8 +202,7 @@ test("the row highlight stays on a row while the table scrolls under a resting p
 
 // Live Monitor has no controls of its own; the navigation and header are covered on the Overview.
 for (const [path, title] of pages.filter(([path]) => path !== "/live")) {
-  test(`every kind of control on ${title} moves on hover and on press`, async ({ page, isMobile }) => {
-    test.skip(isMobile, "Hover needs a mouse");
+  test(`every kind of control on ${title} moves on hover and on press`, async ({ page }) => {
     test.setTimeout(60_000);
     await countMotion(page);
     await page.goto(path);

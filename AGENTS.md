@@ -5,6 +5,7 @@
 本项目为 **AI Usage Monitor**，监控 OpenAI Codex 与 Anthropic Claude Code 的可观察本地用量。GitHub 仓库为 `Justin11-13/Token-TPS-Monitor`。完整目标、阶段与验收见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 - 采用 Windows 本地 Collector、SQLite、FastAPI、独立 React Web Dashboard 与系统托盘；不使用 Electron，不依赖远程数据库或商业 Tracking 服务。
+- 只做 Windows 桌面版：不开发或设计手机 / 平板版本（原生 App、PWA、手机布局或手机尺寸测试）。Dashboard 只适配桌面窗口，最小验收宽度 640 px，即 1080p 屏幕在 150% 缩放下的半屏窗口。
 - 默认完全本地、无需 API Key，保留用户原有 Codex Desktop 与 Claude 工作方式。
 - 本文和开发计划不是执行授权。用户只要求文档、讨论或暂停时，不开始实现、安装、真实日志扫描、服务启动或发布。获得开发授权后，自主完成授权范围内的调查、实现、测试、修复和复测。
 - 普通 Claude Chat、Cowork、Cloud/Remote 以及其他设备的会话，只有存在支持的数据源时才计入覆盖范围；缺失数据不能显示为零用量。

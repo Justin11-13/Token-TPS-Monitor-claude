@@ -10,6 +10,7 @@
 
 - 产品名称：`AI Usage Monitor`；GitHub 仓库：`Justin11-13/Token-TPS-Monitor`。
 - 默认完全本地统计、无需 API Key，不修改两家的 Desktop 内部程序，不主动发起模型请求或产生费用。
+- 只交付 Windows 桌面版，不设计手机 / 平板版本；Dashboard 在桌面窗口中使用，最小验收宽度 640 px。
 - 同时显示原始处理 Token 总量、Input/Output、缓存分类、Reasoning 可用部分、数据质量和监控覆盖范围。
 - 第一版先交付双平台只读用量、每日趋势、Session 分析和有证据支持的模型速度比较；增强 Telemetry、额度提醒、托盘和发布随后完成。
 - 本轮文档工作只交付本文件与 `AGENTS.md`。工程初始化、真实日志调查、依赖安装和应用开发依据后续明确授权执行。

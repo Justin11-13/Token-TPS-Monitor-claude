@@ -57,7 +57,7 @@ test("point details open nearby and clear outside the hover area", async ({ page
 
 test("dense points select the closest model after resize and filtering", async ({ page }) => {
   const chart = await populate(page);
-  for (const width of [page.viewportSize()!.width, 640, 1440, 390]) {
+  for (const width of [page.viewportSize()!.width, 640, 1440, 768]) {
     await page.setViewportSize({ width, height: 1000 });
     await chart.scrollIntoViewIfNeeded();
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
