@@ -2,6 +2,27 @@
 
 Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、TPS、模型对比和可观察额度。只读本机日志，默认无需 API Key、不联网、不保存 prompts / 代码 / 凭据。设计与验收标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，开发规则见 [AGENTS.md](AGENTS.md)，日志字段契约见 [docs/data-sources.md](docs/data-sources.md)。
 
+![Overview 页面，图中为合成的演示数据](docs/images/overview.png)
+
+## 下载即用（.exe）
+
+适用于 64 位 Windows 10 / 11（在 Windows 11 上实测），不需要安装 Python 或 Node.js。
+
+1. 下载 [AI-Usage-Monitor.exe](release/AI-Usage-Monitor.exe)（约 16 MB），放到任意文件夹。
+2. 双击运行。几秒后后端在后台启动，Dashboard 自动打开（依次选择 Chrome、Edge、默认浏览器）。
+3. 首次运行会导入本机已有的 Codex / Claude Code 日志，完成前数字会持续增加。
+
+| 操作 | 方法 |
+| --- | --- |
+| 再次打开 Dashboard | 再双击一次；已在运行时只打开页面，不会重复启动 |
+| 完全退出 | 在 .exe 所在文件夹打开终端，运行 `.\AI-Usage-Monitor.exe stop`；只关闭浏览器不会停止采集 |
+| 升级 | 先完全退出，等几秒后用新文件覆盖旧文件；数据保留 |
+| 卸载 | 先完全退出，再删除 .exe；不需要历史数据时再删除 `%LOCALAPPDATA%\AIUsageMonitor-CC\` |
+
+.exe 与源码版共用同一个数据目录，同一时间只会有一个后端运行。
+
+**Windows 的安全提示：** 这个 .exe 没有代码签名。SmartScreen 提示“Windows 已保护你的电脑”时，确认文件来自本仓库后可选“更多信息 → 仍要运行”。如果系统开启了“智能应用控制”，未签名程序可能被直接阻止且不能单独放行，请改用下面的源码方式运行。
+
 ## 结构
 
 ```text
@@ -9,6 +30,9 @@ backend/    Python 3.12 · FastAPI · SQLite (WAL) · watchdog   采集、去重
 frontend/   React · TypeScript · Vite · Tailwind CSS · shadcn/ui · Recharts   七页面 Dashboard
 tests/fixtures/golden/   合成 Golden Dataset（JSONL）与人工计算的 expected.json
 docs/       数据源与 Adapter 契约
+scripts/    启动、停止、快捷方式、CLI 登录与 .exe 构建脚本
+packaging/  PyInstaller 打包配置
+release/    已构建的 AI-Usage-Monitor.exe
 ```
 
 数据流：Provider JSONL →（只读、按字节 offset 增量读取）Adapter → Normalization（去重 / 修订 / 来源优先级）→ SQLite（事实 + 来源映射 + checkpoint 同一事务）→ Analytics → FastAPI → Dashboard。WebSocket 只推送已提交的 revision，页面通过 REST 重新读取，断线重连不会重复累计。
@@ -32,7 +56,12 @@ docs/       数据源与 Adapter 契约
 
 统计结果按已提交 revision、设置和筛选条件复用，最多保留 30 秒；相同请求合并计算，重统计串行执行；连续 revision 的重算间隔至少 2 秒，等待后读取最新版本，期间先显示最近一次有效结果并自动补齐；Live / 项目列表使用独立队列。Live 缓存最多 1 秒。实时通知合并为约 2.5 秒一次的后台刷新，当前请求完成后再补齐期间发生的更新；页面切换保留已有数据，返回窗口不会触发全量重查。数据库仍是事实来源，不改变 Token / TPS 计算或启用额外采集。
 
-## 运行
+## 从源码运行
+
+```powershell
+git clone https://github.com/Justin11-13/Token-TPS-Monitor-claude.git
+cd Token-TPS-Monitor-claude
+```
 
 前置：Python 3.12（建议 python.org 安装版）、[uv](https://docs.astral.sh/uv/)、Node.js 22+。
 
@@ -79,6 +108,18 @@ npm run dev
 ```
 
 一次性导入（不启动服务）：`uv run python -m ai_usage_monitor scan`。
+
+## 构建 .exe
+
+前置条件与源码运行相同：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1
+```
+
+脚本先构建前端，再用 PyInstaller（`backend/pyproject.toml` 的 `build` 依赖组，版本固定在 `uv.lock`）生成单文件 `dist\AI-Usage-Monitor.exe`。`build/` 与 `dist/` 不提交；验证后再把要分发的文件复制到 `release/`。包内只有程序、前端页面和 `scripts/login.bat`，不含本机的用量数据、日志或设置。
+
+.exe 不带参数时等同 `launch`，也接受源码版的其他子命令，例如 `AI-Usage-Monitor.exe launch --browser edge`。它没有控制台，所以不显示命令行输出。运行时会解压到 `%TEMP%\_MEI*`，正常退出后自动删除。
 
 ## 检查
 

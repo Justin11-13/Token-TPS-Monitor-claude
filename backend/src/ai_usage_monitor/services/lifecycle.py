@@ -8,10 +8,13 @@ nothing is ever terminated by PID or port.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import threading
 from typing import Any
+
+from ai_usage_monitor.bundle import is_frozen, self_command
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +46,9 @@ class Lifecycle:
 
 
 def relaunch_command() -> list[str]:
-    """The exact interpreter and arguments this process was started with."""
+    """The exact interpreter (or packaged .exe) and arguments this process was started with."""
+    if is_frozen():
+        return self_command(*sys.argv[1:])
     return [sys.executable, *sys.orig_argv[1:]]
 
 
@@ -61,6 +66,9 @@ def spawn_detached(cmd: list[str], cwd: str | None = None) -> bool:
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
     }
+    if is_frozen() and cmd[0] == sys.executable:
+        # The new process must unpack its own copy: ours is deleted when this process exits.
+        kwargs["env"] = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
     if sys.platform == "win32":
         flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         for extra in (CREATE_BREAKAWAY_FROM_JOB, 0):

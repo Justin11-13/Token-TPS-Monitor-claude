@@ -53,3 +53,7 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.0",
 ]
+# Only for scripts/build-exe.ps1; not installed by a plain `uv sync`.
+build = [
+    "pyinstaller>=6.17",
+]

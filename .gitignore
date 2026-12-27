@@ -1,0 +1,11 @@
+# scripts/build-exe.ps1 output; the distributed copy lives in release/.
+/build/
+/dist/
+
+# Local usage data and secrets never belong in the repository.
+/Data/
+*.sqlite3
+*.sqlite3-*
+instance.json
+.env
+.env.*

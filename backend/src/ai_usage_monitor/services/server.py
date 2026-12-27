@@ -9,6 +9,7 @@ import uvicorn
 
 from ai_usage_monitor.api.app import create_app
 from ai_usage_monitor.api.events import EventHub
+from ai_usage_monitor.bundle import resource_root
 from ai_usage_monitor.config import AppConfig
 from ai_usage_monitor.repositories.store import current_revision
 from ai_usage_monitor.services.lifecycle import Lifecycle, relaunch
@@ -21,8 +22,7 @@ EXIT_ALREADY_RUNNING = 3
 
 
 def default_static_dir() -> Path | None:
-    # Repository layout: backend/src/ai_usage_monitor/services -> frontend/dist
-    candidate = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+    candidate = resource_root() / "frontend" / "dist"
     return candidate if (candidate / "index.html").is_file() else None
 
 

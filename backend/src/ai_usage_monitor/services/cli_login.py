@@ -16,10 +16,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from ai_usage_monitor.bundle import resource_root
 from ai_usage_monitor.services.speedtest import CREATE_NO_WINDOW, CliInfo, claude_logged_in, discover_cli
 
 PROVIDERS = ("codex", "claude")
-SCRIPT = Path(__file__).resolve().parents[4] / "scripts" / "login.bat"
+SCRIPT = resource_root() / "scripts" / "login.bat"
 CREATE_NEW_CONSOLE = 0x00000010
 STATE_TTL_S = 30.0
 

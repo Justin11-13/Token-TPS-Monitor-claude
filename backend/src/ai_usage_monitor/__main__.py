@@ -1,4 +1,4 @@
-"""Command line entry point: ``serve`` (default) or one-shot ``scan``."""
+"""Command line entry point: ``serve`` (default from source), ``launch`` (default for the .exe), ``stop``, ``scan``."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from ai_usage_monitor.bundle import is_frozen
 from ai_usage_monitor.config import DEFAULT_HOST, DEFAULT_PORT, AppConfig, default_data_dir, discover_roots
 
 
@@ -64,6 +65,12 @@ def cmd_launch(args: argparse.Namespace) -> int:
     return launch(data_dir, port=args.port, open_browser=not args.no_browser, browser=args.browser)
 
 
+def cmd_stop(args: argparse.Namespace) -> int:
+    from ai_usage_monitor.windows.launcher import stop
+
+    return stop((Path(args.data_dir) if args.data_dir else default_data_dir()).resolve())
+
+
 def _ensure_streams() -> None:
     """Under pythonw.exe there is no console: give logging somewhere harmless to write."""
     if sys.stdout is None:
@@ -79,14 +86,16 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd")
     p_scan = sub.add_parser("scan", help="import new log records once and exit")
     p_scan.set_defaults(func=cmd_scan)
-    p_serve = sub.add_parser("serve", help="run collector + API (default)")
+    p_serve = sub.add_parser("serve", help="run collector + API (default from source)")
     p_serve.add_argument("--host", default=DEFAULT_HOST)
     p_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_serve.add_argument("--dev-origin", action="append", help="allowed local dev origin (e.g. Vite)")
     p_serve.add_argument("--static-dir", help="built dashboard directory to serve")
     p_serve.add_argument("--no-collect", action="store_true", help="serve stored data without collecting")
     p_serve.set_defaults(func=cmd_serve)
-    p_launch = sub.add_parser("launch", help="start the backend if needed (no console) and open the dashboard")
+    p_launch = sub.add_parser(
+        "launch", help="start the backend if needed (no console) and open the dashboard (default for the .exe)"
+    )
     p_launch.add_argument("--port", type=int, default=None, help="fixed port (default: first free of 8000-8020)")
     p_launch.add_argument("--no-browser", action="store_true")
     p_launch.add_argument(
@@ -96,10 +105,14 @@ def main(argv: list[str] | None = None) -> int:
         help="dashboard browser (auto: Chrome, Edge, then default browser)",
     )
     p_launch.set_defaults(func=cmd_launch)
+    p_stop = sub.add_parser("stop", help="ask the running backend of this data directory to exit")
+    p_stop.set_defaults(func=cmd_stop)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.cmd is None:
-        args = parser.parse_args(["serve", *(argv or sys.argv[1:])])
+        # Only global options were given; they go before the subcommand.
+        given = sys.argv[1:] if argv is None else argv
+        args = parser.parse_args([*given, "launch" if is_frozen() else "serve"])
     result: int = args.func(args)
     return result
 
