@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cliName, followWindows, loginStage, loginText } from "./cli-login";
+import { cliName, followWindows, INSTALL, loginStage, loginText, nextCommand } from "./cli-login";
 import type { CliLogin, CliLogins } from "./types";
 
 const cli = (patch: Partial<CliLogin> = {}): CliLogin => ({ available: true, source: "path", signed_in: false, window_open: false, ...patch });
@@ -19,6 +19,18 @@ describe("CLI sign-in", () => {
     for (const source of ["codex-npm", "codex-desktop", "path", null]) expect(cliName("codex", source)).toMatch(/Codex/);
     expect(cliName("claude", "claude-desktop")).toBe("CLI included with Claude Desktop");
     expect(cliName("claude", "path")).toBe("Claude Code CLI");
+  });
+
+  it("gives the command for the next step only", () => {
+    // The official commands, which scripts/login.bat prints too.
+    expect(INSTALL.codex.command).toBe('powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"');
+    expect(INSTALL.claude.command).toBe("irm https://claude.ai/install.ps1 | iex");
+    const missing = cli({ available: false, signed_in: null, login_command: null });
+    expect(nextCommand("codex", missing)).toEqual({ kind: "install", text: INSTALL.codex.command });
+    expect(nextCommand("claude", cli({ login_command: "& 'C:/new/claude.exe' auth login" }))).toEqual({ kind: "sign-in", text: "& 'C:/new/claude.exe' auth login" });
+    // A backend from before this field.
+    expect(nextCommand("claude", cli())?.text).toBe("claude auth login");
+    for (const done of [undefined, cli({ signed_in: true }), cli({ signed_in: null }), cli({ window_open: true })]) expect(nextCommand("claude", done)).toBeNull();
   });
 
   it("says when the window closed without a sign-in, until it is opened again", () => {

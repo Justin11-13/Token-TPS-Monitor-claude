@@ -3,7 +3,7 @@ rem ---------------------------------------------------------------------------
 rem  Sign in to the Codex CLI or the Claude Code CLI without typing a command.
 rem
 rem  Double-click this file and choose, or use the Sign in button in the
-rem  dashboard (Settings, CLI sign-in), which runs: login.bat codex | claude
+rem  dashboard (Settings, CLI setup), which runs: login.bat codex | claude
 rem
 rem  It only starts the provider's own sign-in. Your browser opens, you sign in
 rem  there, and the CLI keeps the result itself. No password, token or account
@@ -40,6 +40,7 @@ if defined CLI goto run
 for /f "delims=" %%P in ('%SystemRoot%\System32\where.exe codex.exe codex.cmd 2^>nul') do if not defined CLI set "CLI=%%P"
 if not defined CLI if exist "%APPDATA%\npm\codex.cmd" set "CLI=%APPDATA%\npm\codex.cmd"
 if not defined CLI for /f "delims=" %%D in ('dir /b /ad /o-d "%LOCALAPPDATA%\OpenAI\Codex\bin" 2^>nul') do if not defined CLI if exist "%LOCALAPPDATA%\OpenAI\Codex\bin\%%D\codex.exe" set "CLI=%LOCALAPPDATA%\OpenAI\Codex\bin\%%D\codex.exe"
+if not defined CLI if exist "%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe" set "CLI=%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe"
 if defined CLI goto run
 goto missing
 
@@ -86,7 +87,14 @@ exit /b %CODE%
 :missing
 echo.
 echo   The %NAME% CLI was not found on this PC.
-echo   Install %NAME% first, then run this file again.
+echo.
+echo   To install it, open PowerShell from the Start menu, paste this line and press Enter:
+echo.
+rem  The providers' own commands, the same ones the dashboard shows (frontend/src/lib/cli-login.ts).
+if "%NAME%"=="Codex" echo     powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+if "%NAME%"=="Claude Code" echo     irm https://claude.ai/install.ps1 ^| iex
+echo.
+echo   Then run this file again.
 echo.
 pause
 exit /b 2

@@ -3,6 +3,7 @@ import { ArrowUpRight, Database, Gauge, Layers, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { MiniBars, QuotaRing, Sparkline, ProviderArea, type SeriesDef } from "@/components/charts";
+import { SetupGuide } from "@/components/cli-setup";
 import {
   ErrorState,
   Loading,
@@ -381,6 +382,7 @@ export function OverviewPage() {
           </>
         }
       />
+      <SetupGuide />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={Database} label="Processed tokens · today" value={fmtTokens(all.processed_total)} spark={sparkProcessed} accent="var(--chart-1)">

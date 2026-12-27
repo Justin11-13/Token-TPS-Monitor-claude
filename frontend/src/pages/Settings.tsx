@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CircleSlash, FolderOpen, LogIn, PanelsTopLeft, Pause, Play, RotateCw, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, CircleSlash, FolderOpen, PanelsTopLeft, Pause, Play, RotateCw, ShieldCheck, XCircle } from "lucide-react";
 import { useState } from "react";
+import { CliCards, HowToOpen } from "@/components/cli-setup";
 import { ErrorState, Loading, Note, PageHeader, Panel, PROVIDER_META, ProviderDot } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { api, exportUrl } from "@/lib/api";
-import { LOGIN_LABEL, loginStage, loginText, useCliLogin } from "@/lib/cli-login";
+import { useCliLogin, useSetupAnchor } from "@/lib/cli-login";
 import { revealFrom } from "@/lib/motion";
 import { useRestart } from "@/lib/restart";
 import { useUiVersion } from "@/lib/ui-version";
@@ -90,54 +91,30 @@ function DisplaySettings({ initial }: { initial: SettingsValues }) {
   );
 }
 
-/** Signing in with a button. It runs scripts/login.bat, which starts the provider's own sign-in. */
-function CliSignIn() {
-  const { clis, script, open, recheck, outdated, error } = useCliLogin();
+/** Installing the CLIs and signing in to them. The button runs scripts/login.bat, which starts the provider's own sign-in. */
+function CliSetup() {
+  const login = useCliLogin({ watch: true });
+  const { clis, script, recheck, outdated, error } = login;
+  const anchor = useSetupAnchor();
   return (
-    <Panel
-      title="CLI sign-in"
-      description="Speed Test runs through these two CLIs. No terminal needed: the button opens a small window and your browser."
-      action={
-        <Button variant="outline" size="sm" className="h-7 rounded-lg" onClick={() => recheck.mutate()} disabled={recheck.isPending || !clis}>
-          <RotateCw className={cn("size-3.5", recheck.isPending && "animate-spin")} /> Check again
-        </Button>
-      }
-    >
-      {outdated ? <p className="text-xs text-partial">The app was updated while it was running. Press Restart above once to turn on sign-in.</p> : error ? <ErrorState error={error} /> : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(["codex", "claude"] as const).map((p) => {
-            const cli = clis?.[p];
-            const stage = loginStage(cli);
-            const { label } = PROVIDER_META[p];
-            const failed = open.isError && open.variables === p ? (open.error as Error).message : null;
-            return (
-              <div key={p} role="group" aria-label={`${label} sign-in`} className="flex flex-wrap items-center gap-3 rounded-xl border bg-secondary/30 px-3 py-2.5">
-                <div className="min-w-0 flex-1 basis-40 text-xs">
-                  <div className="flex items-center gap-2 font-medium">
-                    <ProviderDot provider={p} /> {label}
-                    <span className={cn("font-normal", stage === "in" ? "text-measured" : stage === "out" ? "text-partial" : "text-muted-foreground")}>{LOGIN_LABEL[stage]}</span>
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground" role={failed ? "alert" : undefined}>{failed ?? loginText(p, cli)}</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant={stage === "out" ? "default" : "outline"}
-                  className="h-7 rounded-lg"
-                  onClick={() => open.mutate(p)}
-                  disabled={stage === "checking" || stage === "missing" || stage === "window" || open.isPending}
-                >
-                  <LogIn className="size-3.5" /> {stage === "window" ? "Waiting" : stage === "in" ? "Sign in again" : `Sign in to ${label}`}
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <p className="mt-3 text-[11px] text-muted-foreground">
-        You sign in on the provider's own page. This app never sees your password; it only asks the CLI whether it is signed in.
-        {script && <> The button runs <span className="font-mono break-all">{script}</span>, which you can also double-click.</>}
-      </p>
-    </Panel>
+    <div ref={anchor} className="scroll-mt-28">
+      <Panel
+        title="CLI setup"
+        description="Speed Test runs through these two CLIs. Install with one command, then sign in with a button."
+        action={
+          <Button variant="outline" size="sm" className="h-7 rounded-lg" onClick={() => recheck.mutate()} disabled={recheck.isPending || !clis}>
+            <RotateCw className={cn("size-3.5", recheck.isPending && "animate-spin")} /> Check again
+          </Button>
+        }
+      >
+        {outdated ? <p className="text-xs text-partial">The app was updated while it was running. Press Restart above once to turn on sign-in.</p> : error ? <ErrorState error={error} /> : <CliCards login={login} />}
+        <HowToOpen clis={clis} />
+        <p className="mt-3 text-[11px] text-muted-foreground">
+          You sign in on the provider's own page. This app never sees your password; it only asks the CLI whether it is signed in.
+          {script && <> The button runs <span className="font-mono break-all">{script}</span>, which you can also double-click.</>}
+        </p>
+      </Panel>
+    </div>
   );
 }
 
@@ -200,7 +177,7 @@ export function SettingsPage() {
         </Panel>
       </div>
 
-      <CliSignIn />
+      <CliSetup />
 
       <Panel
         title="Interface"

@@ -428,14 +428,21 @@ tr:hover .g-row-open { transform: translateX(4px); }
 .g-form .g-picker { width: 100%; max-width: 280px; }
 .g-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .g-logins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.g-login { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 18px; padding: 16px 18px 16px 20px; border-radius: 22px; background: var(--well); box-shadow: inset 0 0 0 1px var(--grid); transition: box-shadow .4s; }
+.g-login { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 2px 18px; padding: 16px 18px 16px 20px; border-radius: 22px; background: var(--well); box-shadow: inset 0 0 0 1px var(--grid); transition: box-shadow .4s; }
 .g-login[data-stage="out"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--partial) 45%, transparent); }
 .g-login[data-stage="in"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--measured) 38%, transparent); }
 .g-login h3 { margin: 0; font-size: 17px; }
 .g-login > .g-state-line { grid-column: 1; }
 .g-login > p { grid-column: 1; min-height: 20px; }
 .g-login > .g-button { grid-column: 2; grid-row: 1 / span 3; min-width: 164px; }
+.g-anchor { min-width: 0; scroll-margin-top: 110px; }
+.g-login-command { grid-column: 1 / -1; display: grid; justify-items: start; gap: 8px; margin-top: 12px; }
+.g-command { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 6px 6px 16px; border-radius: 22px; background: var(--trough); }
+.g-command code { flex: 1; min-width: 0; padding-block: 5px; font-family: "Cascadia Code", "JetBrains Mono Variable", ui-monospace, monospace; font-size: 12.5px; font-variant-ligatures: none; line-height: 1.5; overflow-wrap: anywhere; user-select: all; }
+.g-command .g-button { flex-shrink: 0; min-width: 104px; }
 .g-login-foot { max-width: 100ch; margin-top: 14px; }
+.g-login-foot + .g-login-foot { margin-top: 6px; }
+.g-login-foot :is(kbd, strong) { color: var(--foreground); font: inherit; font-weight: 600; }
 .g-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 
 .g-lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 2px; padding: 0 12px 6px; }
@@ -736,6 +743,8 @@ tr:hover .g-length > span, tr[data-shown="true"] .g-length > span { height: 18px
   .g-lanes { grid-template-columns: minmax(0, 1fr); padding-inline: 4px; }
   .g-login { grid-template-columns: minmax(0, 1fr); }
   .g-login > .g-button { grid-column: 1; grid-row: auto; margin-top: 10px; }
+  .g-command { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; }
+  .g-command code { padding: 0 6px; }
   .g-turn > button { grid-template-columns: 16px minmax(0, 1fr); }
   .g-turn-speed { grid-column: 2; }
   .g-ranks li > div:first-child { grid-template-columns: minmax(0, 1fr) auto auto; }

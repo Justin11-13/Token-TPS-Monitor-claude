@@ -10,6 +10,7 @@ import { fmtDateTime, fmtInt, fmtMs, fmtPct, fmtPercentValue, fmtRelative, fmtTo
 import { currentCodexQuotas, PERIODS, providersInScope } from "@/lib/overview-view";
 import type { ModelUsage, Overview, ProviderId, QuotaItem, Quotas, TokenAgg, TpsGroup } from "@/lib/types";
 import { BarPlot, Legend, LinePlot, PlotReflection } from "../charts";
+import { SetupGuide } from "../cli-setup";
 import { useFlip } from "../motion";
 import { Dot, Loading, ModelId, PageHead, Plate, Problem, Roll, Section, Segmented, TableFrame, Trust, Tube } from "../ui";
 
@@ -213,6 +214,7 @@ export function OverviewView() {
       <PageHead title="Overview">
         {data.timezone} time, updated {fmtDateTime(data.now, data.timezone, { month: undefined, day: undefined, second: "2-digit" })}
       </PageHead>
+      <SetupGuide />
 
       <section className="g-stage" aria-label="Token usage, last 14 days">
         <div className="g-stage-head">

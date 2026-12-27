@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -15,7 +16,14 @@ from fastapi.testclient import TestClient
 from ai_usage_monitor.api.app import create_app
 from ai_usage_monitor.api.events import EventHub
 from ai_usage_monitor.config import AppConfig
-from ai_usage_monitor.services.cli_login import SCRIPT, CliLoginService, LoginError, codex_logged_in, open_window
+from ai_usage_monitor.services.cli_login import (
+    SCRIPT,
+    CliLoginService,
+    LoginError,
+    codex_logged_in,
+    open_window,
+    sign_in_command,
+)
 from ai_usage_monitor.services.runtime import Runtime
 from ai_usage_monitor.services.speedtest import CliInfo
 
@@ -79,7 +87,13 @@ def test_open_reports_the_window_until_it_closes(desk: Desk) -> None:
     desk.windows["claude"].returncode = 0
     desk.signed_in["claude"] = True
     after = desk.service.status(refresh=True)["clis"]
-    assert after["claude"] == {"available": True, "source": "path", "signed_in": True, "window_open": False}
+    assert after["claude"] == {
+        "available": True,
+        "source": "path",
+        "signed_in": True,
+        "window_open": False,
+        "login_command": "claude auth login",
+    }
     assert after["codex"]["window_open"] is False
     desk.service.open("claude")
     assert len(desk.opened) == 2
@@ -96,7 +110,13 @@ def test_sign_in_state_is_cached_until_refresh(desk: Desk) -> None:
 def test_missing_cli_and_missing_script(desk: Desk) -> None:
     desk.missing.add("codex")
     entry = desk.service.status()["clis"]["codex"]
-    assert entry == {"available": False, "source": None, "signed_in": None, "window_open": False}
+    assert entry == {
+        "available": False,
+        "source": None,
+        "signed_in": None,
+        "window_open": False,
+        "login_command": None,
+    }
     with pytest.raises(LoginError) as missing:
         desk.service.open("codex")
     assert missing.value.category == "cli_missing"
@@ -188,3 +208,64 @@ def test_window_starts_the_script_from_a_path_with_spaces(tmp_path: Path, monkey
     monkeypatch.setattr("ai_usage_monitor.services.cli_login.CREATE_NEW_CONSOLE", 0x08000000)
     assert open_window(script, "codex", "C:/synthetic/codex.exe").wait(20) == 0
     assert (folder / "seen.txt").read_text().split() == ["codex", "C:/synthetic/codex.exe"]
+
+
+def test_sign_in_command_uses_the_short_name_only_where_it_works() -> None:
+    assert sign_in_command(CliInfo("codex", ("C:/on path/codex.EXE",), "path")) == "codex login"
+    # npm puts codex.ps1 next to codex.cmd, and PowerShell would pick the script it is not allowed to run.
+    assert sign_in_command(CliInfo("codex", ("C:/npm/codex.cmd",), "path")) == "& 'C:/npm/codex.cmd' login"
+    fresh = sign_in_command(CliInfo("claude", ("C:/Users/O'Neil/claude.exe",), "claude-native"))
+    assert fresh == "& 'C:/Users/O''Neil/claude.exe' auth login"
+
+
+@windows_only
+def test_sign_in_command_runs_in_powershell(tmp_path: Path) -> None:
+    cli, seen = fake_cli(tmp_path / "O'Neil & (co)", 0)
+    line = sign_in_command(CliInfo("claude", (str(cli),), "claude-native"))
+    assert line is not None
+    subprocess.run(["powershell.exe", "-NoProfile", "-Command", line], stdin=subprocess.DEVNULL, timeout=60, check=True)
+    assert seen.read_text().strip() == "auth login"
+
+
+def new_pc(tmp_path: Path) -> dict[str, str]:
+    """The environment of someone who has neither CLI."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in {"PATH", "AIUM_LOGIN_CLI"}}
+    folders = {"APPDATA": "roaming", "LOCALAPPDATA": "local", "USERPROFILE": "home"}
+    return {**env, "PATH": "", **{k: str(tmp_path / v) for k, v in folders.items()}}
+
+
+@windows_only
+@pytest.mark.parametrize(
+    ("provider", "command"),
+    [
+        ("codex", b'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"'),
+        ("claude", b"irm https://claude.ai/install.ps1 | iex"),
+    ],
+)
+def test_script_shows_how_to_install_a_missing_cli(tmp_path: Path, provider: str, command: bytes) -> None:
+    done = subprocess.run(
+        [os.environ["COMSPEC"], "/d", "/c", str(SCRIPT), provider],
+        env=new_pc(tmp_path),
+        input=b"",
+        capture_output=True,
+        timeout=30,
+    )
+    assert done.returncode == 2
+    assert command in [line.strip() for line in done.stdout.splitlines()]
+
+
+@windows_only
+def test_script_finds_codex_from_the_official_installer(tmp_path: Path) -> None:
+    installed = tmp_path / "local/Programs/OpenAI/Codex/bin/codex.exe"
+    installed.parent.mkdir(parents=True)
+    # Any program that ends by itself will do: here it only has to be found and started.
+    shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "where.exe", installed)
+    done = subprocess.run(
+        [os.environ["COMSPEC"], "/d", "/c", str(SCRIPT), "codex"],
+        env=new_pc(tmp_path),
+        input=b"",
+        capture_output=True,
+        timeout=30,
+    )
+    assert done.returncode != 2
+    assert b"was not found on this PC" not in done.stdout and b"Sign in to Codex" in done.stdout

@@ -1,7 +1,8 @@
 """Opens a provider's own CLI sign-in in a visible window, for people who do not use a terminal.
 
 The window runs ``scripts/login.bat``, which can also be double-clicked. The CLI opens the browser and keeps
-the sign-in in its own store; this app reads back only whether the CLI is signed in.
+the sign-in in its own store; this app reads back only whether the CLI is signed in. Installing a CLI is left to the
+person: the dashboard and the window show the provider's command, and nothing here runs it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from ai_usage_monitor.bundle import resource_root
 from ai_usage_monitor.services.speedtest import CREATE_NO_WINDOW, CliInfo, claude_logged_in, discover_cli
 
 PROVIDERS = ("codex", "claude")
+ARGUMENTS = {"codex": "login", "claude": "auth login"}
 SCRIPT = resource_root() / "scripts" / "login.bat"
 CREATE_NEW_CONSOLE = 0x00000010
 STATE_TTL_S = 30.0
@@ -48,6 +50,18 @@ def codex_logged_in(command: tuple[str, ...]) -> bool | None:
     if proc.returncode == 0:
         return True
     return False if b"not logged in" in (proc.stdout + proc.stderr).lower() else None
+
+
+def sign_in_command(info: CliInfo) -> str | None:
+    """The same sign-in as a line for PowerShell. The short name is only given for an .exe on PATH: right after an
+    install it is not there yet, and for npm it would start a .ps1 file, which Windows blocks by default."""
+    if info.command is None:
+        return None
+    path = info.command[0]
+    if info.source == "path" and path.lower().endswith(".exe"):
+        return f"{info.provider} {ARGUMENTS[info.provider]}"
+    quoted = path.replace("'", "''")
+    return f"& '{quoted}' {ARGUMENTS[info.provider]}"
 
 
 def open_window(script: Path, provider: str, cli: str) -> subprocess.Popen[bytes]:
@@ -115,6 +129,7 @@ class CliLoginService:
             "source": info.source,
             "signed_in": signed_in,
             "window_open": window_open,
+            "login_command": sign_in_command(info),
         }
 
     def _signed_in(self, provider: str, command: tuple[str, ...], refresh: bool) -> bool | None:

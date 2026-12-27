@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, LogIn, Pause, Play, RotateCw, Square, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Link, useLocation } from "react-router";
 import { PROVIDER_META } from "@/components/common";
 import { useTimezone } from "@/hooks/useTimezone";
 import { api, ApiError } from "@/lib/api";
-import { cliName, LOGIN_LABEL, loginStage, useCliLogin, type LoginStage } from "@/lib/cli-login";
+import { cliName, LOGIN_LABEL, loginStage, SETUP_HASH, useCliLogin, type LoginStage } from "@/lib/cli-login";
 import { fmtDateTime, fmtInt, fmtMs, fmtRelative, fmtTokens, fmtTps } from "@/lib/format";
 import { reducedMotion } from "@/lib/motion";
 import { EFFORTS, errorText, PHASES, speedScale, useSpeedTest, type LiveState } from "@/lib/speedtest";
@@ -42,11 +43,12 @@ function Start({ provider, stage, login, running, blocked, pending, stopping, pr
 }) {
   const { label } = PROVIDER_META[provider];
   const { open, recheck, clis } = login;
+  const { search } = useLocation();
   const failed = problem ?? (open.isError && open.variables === provider ? (open.error as Error).message : null);
   const [button, note] = running
     ? [<Button onClick={onStop} disabled={stopping}><Square aria-hidden="true" />{stopping ? "Stopping…" : "Stop"}</Button>, "One fixed prompt, about 350 words back"]
     : stage === "missing"
-      ? [<Button onClick={() => recheck.mutate()} disabled={recheck.isPending} data-busy={recheck.isPending}><RotateCw aria-hidden="true" />Check again</Button>, `No ${label} CLI was found on this PC. Install it first.`]
+      ? [<Button onClick={() => recheck.mutate()} disabled={recheck.isPending} data-busy={recheck.isPending}><RotateCw aria-hidden="true" />Check again</Button>, `No ${label} CLI was found on this PC.`]
       : stage === "window"
         ? [<Button disabled data-busy="true"><RotateCw aria-hidden="true" />Waiting for sign-in</Button>, "Finish in the window that opened. Check the taskbar."]
         : stage === "out"
@@ -59,7 +61,7 @@ function Start({ provider, stage, login, running, blocked, pending, stopping, pr
   return (
     <>
       <div className="g-source-button" ref={buttonRef}><Swap id={running ? "stop" : stage}>{button}</Swap></div>
-      <p className="g-quiet" role={failed ? "alert" : undefined}><Swap id={failed ?? note}>{failed ?? note}</Swap></p>
+      <p className="g-quiet" role={failed ? "alert" : undefined}><Swap id={failed ?? note}>{failed ?? note}</Swap>{stage === "missing" && !running && <> <Link className="g-link" data-press to={{ pathname: "/settings", search, hash: SETUP_HASH }}>How to install</Link></>}</p>
     </>
   );
 }

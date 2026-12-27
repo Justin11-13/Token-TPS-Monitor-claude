@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, LogIn, Pause, Play, RotateCw } from "lucide-react";
+import { Download, Pause, Play, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { PROVIDER_META } from "@/components/common";
 import { api, exportUrl } from "@/lib/api";
-import { LOGIN_LABEL, loginStage, loginText, useCliLogin } from "@/lib/cli-login";
+import { useCliLogin, useSetupAnchor } from "@/lib/cli-login";
 import { fmtBytes, fmtInt, fmtRelative } from "@/lib/format";
 import { revealFrom } from "@/lib/motion";
 import { useRestart } from "@/lib/restart";
@@ -11,6 +11,7 @@ import { useTheme } from "@/lib/theme";
 import type { Capability, Diagnostics, SettingsValues } from "@/lib/types";
 import { useUiVersion, type UiVersion } from "@/lib/ui-version";
 import { TIMEZONES } from "@/pages/Settings";
+import { CliCards, HowToOpen } from "../cli-setup";
 import { Button, buttonClass, Dot, Fact, Loading, PageHead, Picker, Problem, Section, Segmented, Stepper, Swap, TableFrame, Toggle } from "../ui";
 
 function Appearance() {
@@ -67,52 +68,29 @@ function DisplaySettings({ saved }: { saved: SettingsValues }) {
   );
 }
 
-const LOGIN_STATE = { checking: "unknown", missing: "missing", window: "running", in: "completed", out: "attention", unknown: "unknown" } as const;
-
-/** Signing in with a button. It runs scripts/login.bat, which starts the provider's own sign-in. */
-function CliSignIn() {
-  const { clis, script, open, recheck, outdated, error } = useCliLogin();
+/** Installing the CLIs and signing in to them. The button runs scripts/login.bat, which starts the provider's own sign-in. */
+function CliSetup() {
+  const login = useCliLogin({ watch: true });
+  const { clis, script, recheck, outdated, error } = login;
   const { phase, restart } = useRestart();
+  const anchor = useSetupAnchor();
   return (
-    <Section
-      title="CLI sign-in"
-      note="Speed Test runs through these two CLIs. No terminal needed: the button opens a small window and your browser."
-      action={<Button onClick={() => recheck.mutate()} disabled={recheck.isPending || !clis} data-busy={recheck.isPending}><RotateCw aria-hidden="true" />Check again</Button>}
-    >
-      {outdated ? (
-        <div className="g-notice g-ask">
-          <p>The app was updated while it was running. Restart it once to turn on sign-in.</p>
-          <Button onClick={() => void restart()} disabled={phase !== "idle"} data-busy={phase !== "idle"}><RotateCw aria-hidden="true" />Restart</Button>
-        </div>
-      ) : error ? <Problem error={error} /> : (
-        <div className="g-logins">
-          {(["codex", "claude"] as const).map((p) => {
-            const cli = clis?.[p];
-            const stage = loginStage(cli);
-            const { label } = PROVIDER_META[p];
-            const failed = open.isError && open.variables === p ? (open.error as Error).message : null;
-            const text = failed ?? loginText(p, cli);
-            return (
-              <div key={p} className="g-login" data-stage={stage} role="group" aria-label={`${label} sign-in`}>
-                <h3><Dot provider={p} />{label}</h3>
-                <Swap id={stage} className="g-state-line"><span className="g-state" data-state={LOGIN_STATE[stage]}>{LOGIN_LABEL[stage]}</span></Swap>
-                <p className="g-quiet" role={failed ? "alert" : undefined}><Swap id={text}>{text}</Swap></p>
-                <Button
-                  variant={stage === "out" ? "ink" : "glass"}
-                  onClick={() => open.mutate(p)}
-                  disabled={stage === "checking" || stage === "missing" || stage === "window" || open.isPending}
-                  data-busy={stage === "window"}
-                >
-                  {stage === "window" ? <RotateCw aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-                  <Swap id={stage}>{stage === "window" ? "Waiting" : stage === "in" ? "Sign in again" : `Sign in to ${label}`}</Swap>
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <p className="g-quiet g-login-foot">You sign in on the provider's own page. This app never sees your password; it only asks the CLI whether it is signed in.{script && <> The button runs <span className="g-path">{script}</span>, which you can also double-click.</>}</p>
-    </Section>
+    <div ref={anchor} className="g-anchor">
+      <Section
+        title="CLI setup"
+        note="Speed Test runs through these two CLIs. Install with one command, then sign in with a button."
+        action={<Button onClick={() => recheck.mutate()} disabled={recheck.isPending || !clis} data-busy={recheck.isPending}><RotateCw aria-hidden="true" />Check again</Button>}
+      >
+        {outdated ? (
+          <div className="g-notice g-ask">
+            <p>The app was updated while it was running. Restart it once to turn on sign-in.</p>
+            <Button onClick={() => void restart()} disabled={phase !== "idle"} data-busy={phase !== "idle"}><RotateCw aria-hidden="true" />Restart</Button>
+          </div>
+        ) : error ? <Problem error={error} /> : <CliCards login={login} />}
+        <HowToOpen clis={clis} />
+        <p className="g-quiet g-login-foot">You sign in on the provider's own page. This app never sees your password; it only asks the CLI whether it is signed in.{script && <> The button runs <span className="g-path">{script}</span>, which you can also double-click.</>}</p>
+      </Section>
+    </div>
   );
 }
 
@@ -240,7 +218,7 @@ export function SettingsView() {
           <Collector diag={d} dataDir={settings.data.data_dir} />
         </div>
       )}
-      <CliSignIn />
+      <CliSetup />
       {diag.isLoading && <Loading label="Loading diagnostics" />}
       {diag.isError && <Problem error={diag.error} />}
       {d && (

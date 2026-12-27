@@ -168,6 +168,23 @@ def test_codex_prefers_npm_and_falls_back_to_desktop(tmp_path: Path, monkeypatch
     assert discover_cli("codex").command == (str(native),)
 
 
+def test_codex_from_the_official_installer_is_found_without_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dashboard shows the installer's command, so the running backend has to notice its result."""
+    from ai_usage_monitor.services.speedtest import discover_cli
+
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert discover_cli("codex").command is None
+    installed = tmp_path / "local/Programs/OpenAI/Codex/bin/codex.exe"
+    installed.parent.mkdir(parents=True)
+    installed.touch()
+    assert discover_cli("codex").command == (str(installed),)
+    assert discover_cli("codex").source == "codex-native"
+
+
 def test_claude_is_found_without_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A backend started from another program can have a PATH without the CLI's folder."""
     from ai_usage_monitor.services.speedtest import discover_cli

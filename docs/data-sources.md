@@ -55,7 +55,7 @@ Codex Desktop 会把已关闭的会话就地替换为 zstd 压缩的 `rollout-*.
 只在用户点击或开启每日定时（默认关闭）时运行，用固定的合成提示词通过用户自己已登录的 CLI 发出一次真实请求，会消耗少量额度。生成文本只在测试期间推送到页面，不保存；数据库只存指标。
 
 - Codex：启动一个独立的 `codex app-server`（stdio JSON-RPC，不连接 Codex Desktop 的实例），`initialize` → `thread/start`（只读沙箱、`approvalPolicy: never`）→ `turn/start`，读取 `item/agentMessage/delta`、`item/reasoning/*Delta`、`thread/tokenUsage/updated`、`turn/completed`。优先使用 Codex Desktop 自带的 CLI（`%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`）；旧版独立 CLI 可能不被服务端接受新模型。`codex exec --json` 只在结束时输出整条消息，不能用于实时测速。
-- Claude：`claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --strict-mcp-config`，读取 `stream_event` 的 `content_block_delta`（`text_delta` / `thinking_delta`）与 `result.usage`。Claude Desktop 自带的 CLI 单独运行时没有登录凭据，需要用户自己登录一次（Settings → CLI sign-in、`scripts\login.bat` 或在终端运行 `claude auth login`）；登录过期且无法刷新时（`Failed to authenticate`）同样归类为 `claude_not_logged_in`，重新登录即可；`--bare` 只接受 API Key，不使用。
+- Claude：`claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --strict-mcp-config`，读取 `stream_event` 的 `content_block_delta`（`text_delta` / `thinking_delta`）与 `result.usage`。Claude Desktop 自带的 CLI 单独运行时没有登录凭据，需要用户自己登录一次（Settings → CLI setup、`scripts\login.bat` 或在终端运行 `claude auth login`）；登录过期且无法刷新时（`Failed to authenticate`）同样归类为 `claude_not_logged_in`，重新登录即可；`--bare` 只接受 API Key，不使用。
 - 指标（同一时钟、同一次 attempt）：TTFT = 首个流式输出 − 请求发出；Streaming TPS = 回答 Token（输出 − 推理）÷ 回答首末增量间隔（Measured）；Generation TPS = 全部输出 ÷ 首末增量间隔（Estimated，推理可能先于首个可见增量完成）；End-to-End TPS = 输出 ÷ 请求到完成。流式中的实时读数是字符数 ÷ 4 的显示估计，结束后以 Provider 报告的 Token 数为准。
 
 ## 未覆盖

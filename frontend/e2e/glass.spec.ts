@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockApi } from "./fixtures";
+import { mockApi, speedStatus } from "./fixtures";
+import type { CliLogin, CliLogins } from "../src/lib/types";
 
 // A new visitor: no stored choice, so the new interface is what opens.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -432,6 +433,79 @@ test("the classic interface has the same sign-in", async ({ page }) => {
   const claude = page.getByRole("group", { name: "Claude sign-in" });
   await claude.getByRole("button", { name: "Sign in to Claude" }).click();
   await expect(claude).toContainText("Signed in", { timeout: 10_000 });
+});
+
+/** Answers for someone who has just downloaded the app. The test changes the returned object as that person goes on. */
+async function newPc(page: Page) {
+  const absent: CliLogin = { available: false, source: null, signed_in: null, window_open: false, login_command: null };
+  const clis: CliLogins["clis"] = { codex: { ...absent }, claude: { ...absent } };
+  await page.route("**/api/v1/cli-login*", (route) => route.fulfill({ json: { script: "C:/synthetic/app/scripts/login.bat", clis } }));
+  // The classic Speed Test asks here whether there is a CLI.
+  const none = { available: false, source: null, note: null };
+  await page.route("**/api/v1/speedtest/status*", (route) => route.fulfill({ json: { ...speedStatus, clis: { codex: none, claude: none } } }));
+  return clis;
+}
+const INSTALL = {
+  Codex: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
+  Claude: "irm https://claude.ai/install.ps1 | iex",
+};
+
+for (const version of ["glass", "classic"] as const) {
+  test(`${version}: a first visit shows how to install and connect both CLIs, and follows along`, async ({ page, context }) => {
+    test.setTimeout(60_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.addInitScript((value) => localStorage.setItem("aium.ui", value), version);
+    const clis = await newPc(page);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Get started: connect Codex and Claude" })).toBeVisible();
+    for (const name of ["Codex", "Claude"] as const) {
+      const card = page.getByRole("group", { name: `${name} sign-in` });
+      await expect(card.getByText(INSTALL[name], { exact: true })).toBeVisible();
+      await card.getByRole("button", { name: `Copy ${name} install command` }).click();
+      await expect(card.getByRole("button", { name: `Copied ${name} install command` })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL[name]);
+    }
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+
+    // Installed in PowerShell: the page notices without a reload or a click.
+    const codex = page.getByRole("group", { name: "Codex sign-in" });
+    const line = "& 'C:/Users/qa/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe' login";
+    Object.assign(clis.codex, { available: true, source: "codex-native", signed_in: false, login_command: line });
+    await expect(codex.getByRole("button", { name: "Sign in to Codex" })).toBeEnabled({ timeout: 10_000 });
+    await expect(codex.getByText(line, { exact: true })).toBeVisible();
+    await expect(codex.getByText(INSTALL.Codex)).toHaveCount(0);
+
+    for (const cli of Object.values(clis)) Object.assign(cli, { available: true, source: "path", signed_in: true });
+    await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toHaveCount(0);
+  });
+
+  test(`${version}: the guide stays hidden once closed, and its steps stay in Settings`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem("aium.ui", value), version);
+    await newPc(page);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Hide", exact: true }).click();
+    await page.reload();
+    await expect(heading(page, "Overview")).toBeVisible();
+    await expect(page.getByText("Get started", { exact: false })).toHaveCount(0);
+
+    await page.goto("/speedtest");
+    await page.getByRole("link", { name: "How to install" }).first().click();
+    await expect(heading(page, "Settings")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "CLI setup" })).toBeInViewport();
+    await expect(page.getByText(INSTALL.Claude, { exact: true })).toBeVisible();
+  });
+}
+
+test("nobody with both CLIs connected sees the guide", async ({ page }) => {
+  const clis = await newPc(page);
+  for (const cli of Object.values(clis)) Object.assign(cli, { available: true, source: "path", signed_in: true });
+  const asked = page.waitForResponse("**/api/v1/cli-login*");
+  await page.goto("/");
+  await asked;
+  await expect(page.getByRole("region", { name: "Token usage, last 14 days" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Codex sign-in" })).toHaveCount(0);
 });
 
 test("values a provider does not report stay N/A, never zero", async ({ page }) => {

@@ -403,6 +403,8 @@ export interface CliLogin {
   /** null: the CLI did not give a clear answer. */
   signed_in: boolean | null;
   window_open: boolean;
+  /** The same sign-in as a line for PowerShell. Absent when the running backend is older than the page. */
+  login_command?: string | null;
   /** Set in the browser: the window closed and the CLI is still not signed in. */
   unfinished?: boolean;
 }

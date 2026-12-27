@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CheckCircle2, CircleAlert, Loader2, Square, Timer, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from "recharts";
 import { FillBox } from "@/components/charts";
 import { ModelName, Note, PageHeader, Panel, PROVIDER_META, ProviderDot, QualityBadge } from "@/components/common";
@@ -10,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { useCountUp } from "@/hooks/useSpring";
 import { useTimezone } from "@/hooks/useTimezone";
 import { api, ApiError } from "@/lib/api";
-import { useCliLogin } from "@/lib/cli-login";
+import { SETUP_HASH, useCliLogin } from "@/lib/cli-login";
 import { fmtDateTime, fmtDuration, fmtInt, fmtMs, fmtTokens, fmtTps } from "@/lib/format";
 import { EFFORTS, errorText, PHASES, useSpeedTest } from "@/lib/speedtest";
 import type { ProviderId, SpeedResult, SpeedTestRow } from "@/lib/types";
@@ -123,6 +124,7 @@ function Launcher({ provider, onRun, disabled }: { provider: ProviderId; onRun: 
   const meta = PROVIDER_META[provider];
   const list = (models.data?.items ?? []).filter((m) => m.model && !m.model.startsWith("<"));
   const login = useCliLogin();
+  const { search } = useLocation();
   const windowOpen = login.clis?.[provider].window_open ?? false;
   const needsLogin = !windowOpen && (login.clis?.[provider].signed_in ?? cli?.logged_in) === false;
   const note =
@@ -200,7 +202,11 @@ function Launcher({ provider, onRun, disabled }: { provider: ProviderId; onRun: 
           </div>
         </div>
       ) : (
-        <p className="mt-2 min-h-[2.6em] text-[11px] leading-snug text-muted-foreground">{note}</p>
+        <p className="mt-2 min-h-[2.6em] text-[11px] leading-snug text-muted-foreground">
+          {cli && !cli.available
+            ? <>No {meta.label} CLI was found on this PC. <Link className="text-foreground underline underline-offset-2" to={{ pathname: "/settings", search, hash: SETUP_HASH }}>How to install</Link></>
+            : note}
+        </p>
       )}
       <Button
         className="mt-auto h-9 w-full rounded-xl font-semibold text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99]"

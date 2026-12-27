@@ -11,6 +11,7 @@ Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、T
 1. 下载 [AI-Usage-Monitor.exe](release/AI-Usage-Monitor.exe)（约 16 MB），放到任意文件夹。
 2. 双击运行。几秒后后端在后台启动，Dashboard 自动打开（依次选择 Chrome、Edge、默认浏览器）。
 3. 首次运行会导入本机已有的 Codex / Claude Code 日志，完成前数字会持续增加。
+4. 还没有安装或登录 Codex / Claude Code 时，Overview 顶部会显示 **Get started**，按里面的步骤完成即可，详见[安装并登录 CLI](#安装并登录-cli)。
 
 | 操作 | 方法 |
 | --- | --- |
@@ -146,12 +147,27 @@ Dashboard 的 Speed Test 页面在你点击时（或开启默认关闭的每日�
 
 细节见 [docs/data-sources.md](docs/data-sources.md#主动测速speed-test)。
 
-### 登录 CLI
+### 安装并登录 CLI
 
-测速使用 CLI 自己的登录；Claude Desktop 的登录不会共享给独立 CLI，登录过期后需重新登录。不需要打开终端：
+首次打开时，如果有 CLI 未安装或未登录，Overview 顶部的 **Get started** 会给出下一步。只用其中一个时按 **Hide** 关闭；两个都连接后不再出现。同样的步骤一直保留在 **Settings → CLI setup**。
 
-- **Settings → CLI sign-in** 显示两个 CLI 是否已登录，按 **Sign in** 会打开一个小窗口和浏览器，在官方页面登录后窗口自动关闭，页面随即更新。Speed Test 页在未登录时也有同一个按钮。
-- 也可以直接双击 `scripts\login.bat`，按 1（Codex）或 2（Claude Code）。
+**1. 安装。** 从开始菜单打开 PowerShell，粘贴对应的一行并按 Enter（页面上有 **Copy** 按钮）。这是官方文档给出的 Windows 命令，应用只显示，不会代为执行：
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+第一行安装 [Codex CLI](https://github.com/openai/codex)，第二行安装 [Claude Code](https://code.claude.com/docs/en/setup)。安装完成后页面会自动识别，不需要重启应用。
+
+**2. 登录。** 测速使用 CLI 自己的登录；Claude Desktop 的登录不会共享给独立 CLI，登录过期后需重新登录。任选一种方式：
+
+- 按页面上的 **Sign in**：会打开一个小窗口和浏览器，在官方页面登录后窗口自动关闭，页面随即更新。Speed Test 页在未登录时也有同一个按钮。
+- 在 PowerShell 运行页面显示的命令，通常是 `codex login` 或 `claude auth login`。刚安装完、PATH 还没有生效时，页面会给出带完整路径的命令。
+- 双击 `scripts\login.bat`，按 1（Codex）或 2（Claude Code）。
 
 `login.bat` 只启动官方命令 `codex login` 或 `claude auth login`，凭据由 CLI 自己保存。本应用不接触密码或 Token，只向 CLI 查询“是否已登录”（`codex login status`、`claude auth status`）。
 

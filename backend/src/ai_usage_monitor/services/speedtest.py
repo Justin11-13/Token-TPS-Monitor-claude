@@ -64,7 +64,7 @@ class SpeedTestError(Exception):
 class CliInfo:
     provider: str
     command: tuple[str, ...] | None  # argv prefix of the CLI
-    source: str | None  # "codex-npm" | "codex-desktop" | "claude-native" | "claude-desktop" | "path"
+    source: str | None  # "codex-npm" | "codex-desktop" | "codex-native" | "claude-native" | "claude-desktop" | "path"
     note: str | None = None
 
 
@@ -100,6 +100,11 @@ def discover_cli(provider: str) -> CliInfo:
         found = shutil.which("codex")
         if found:
             return CliInfo("codex", (found,), "path", "standalone CLI; may be older than Codex Desktop")
+        # The official installer's folder. As for Claude below, the PATH of this process can predate the install.
+        if local:
+            native = Path(local) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+            if native.is_file():
+                return CliInfo("codex", (str(native),), "codex-native")
         return CliInfo("codex", None, None, "Codex CLI not found")
     if provider == "claude":
         found = shutil.which("claude")
