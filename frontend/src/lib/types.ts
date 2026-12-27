@@ -351,6 +351,19 @@ export interface SettingsValues {
   speedtest_daily_claude: boolean;
   speedtest_codex_model: string;
   speedtest_claude_model: string;
+  update_check_enabled: boolean;
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  /** The running version. */
+  current: string;
+  latest: string | null;
+  update_available: boolean;
+  url: string | null;
+  checked_at: string | null;
+  /** Why the last check gave no answer. An earlier answer is kept. */
+  error: "not_published" | "rate_limited" | "unreachable" | "unreadable" | null;
 }
 
 export interface SettingsResponse {

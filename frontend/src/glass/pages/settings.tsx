@@ -12,6 +12,7 @@ import { TIMEZONES } from "@/lib/timezones";
 import type { Capability, Diagnostics, SettingsValues } from "@/lib/types";
 import { CliCards, HowToOpen } from "../cli-setup";
 import { Button, buttonClass, Dot, Fact, Loading, PageHead, Picker, Problem, Section, Segmented, Stepper, Swap, TableFrame, Toggle } from "../ui";
+import { UpdateCheck } from "../update-check";
 
 function Appearance() {
   const { theme, toggle } = useTheme();
@@ -183,7 +184,7 @@ function Coverage({ diag }: { diag: Diagnostics }) {
           <dt>Stored</dt><dd>{diag.privacy.stored}</dd>
           <dt>Never stored or exported</dt><dd>{diag.privacy.not_stored}</dd>
           <dt>Provider logs</dt><dd>Opened read-only. Never modified, moved or deleted.</dd>
-          <dt>Network</dt><dd>Loopback only. Nothing is sent anywhere unless you run a Speed Test or sign in to a CLI.</dd>
+          <dt>Network</dt><dd>Loopback only. Nothing is sent anywhere unless you run a Speed Test or Intelligence Test, set up a CLI or turn on update checks.</dd>
         </dl>
       </Section>
     </div>
@@ -234,6 +235,7 @@ export function SettingsView() {
           </div>
         </>
       )}
+      <UpdateCheck />
       <Section title="Claude enhanced timing (OpenTelemetry)" note="Not available yet" action={<Toggle label="Claude telemetry" hideLabel checked={settings.data?.telemetry.enabled ?? false} disabled />}>
         <p className="g-quiet max-w-[75ch]">
           Claude Code's logs have no request or first-token times, so Request and Generation TPS of your real Claude tasks cannot be

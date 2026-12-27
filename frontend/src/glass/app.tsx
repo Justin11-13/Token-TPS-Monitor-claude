@@ -23,6 +23,7 @@ import { OverviewView } from "./pages/overview";
 import { SessionsView } from "./pages/sessions";
 import { SettingsView } from "./pages/settings";
 import { SpeedView } from "./pages/speed";
+import { UpdateNotice } from "./update-check";
 import { Button, Lens, Pane, Picker, Segmented, Swap, type Option } from "./ui";
 
 const LEAVE_MS = 130;
@@ -252,6 +253,7 @@ export function GlassApp({ link }: { link: LinkState }) {
           <Bar link={link} />
         </div>
         <main id="main-content" tabIndex={-1} className="g-main" data-leaving={leaving} data-direction={direction}>
+          <UpdateNotice />
           <div key={shown.pathname} className="g-page">
             <Routes location={shown}>
               <Route path="/" element={<OverviewView />} />

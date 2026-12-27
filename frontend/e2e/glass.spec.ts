@@ -470,3 +470,39 @@ test("values a provider does not report stay N/A, never zero", async ({ page }) 
   const parts = page.locator(".g-page").getByText("Cache write", { exact: true }).last().locator("xpath=ancestor::*[self::div or self::li][1]");
   await expect(parts).toContainText("N/A");
 });
+
+test("update check is off until chosen, then reminds on every page until dismissed", async ({ page }) => {
+  const outside: string[] = [];
+  page.on("request", (r) => { if (!r.url().startsWith("http://127.0.0.1") && /^https?:/.test(r.url())) outside.push(r.url()); });
+  const notice = page.getByRole("complementary", { name: "New version" });
+  const toggle = page.getByRole("switch", { name: "Check for new versions" });
+  await page.goto("/settings");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText("No request is sent")).toBeVisible();
+  await expect(notice).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(notice).toContainText("Version 9.9.0 is available");
+  await page.goto("/");
+  await expect(notice.getByRole("link", { name: "See what's new" })).toHaveAttribute("href", "https://example.test/releases/tag/v9.9.0");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true, level: 1 })).toBeVisible();
+  await expect(notice).toBeHidden();
+  await page.goto("/settings");
+  await expect(page.getByRole("status").filter({ hasText: "Version 9.9.0 is available" })).toBeVisible();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText("No request is sent")).toBeVisible();
+  // The browser itself never contacts GitHub; only the backend does.
+  expect(outside).toEqual([]);
+});
+
+test("update check asks for one restart when the running backend is older than the page", async ({ page }) => {
+  await page.route("**/api/v1/updates*", (route) => route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+  await page.goto("/settings");
+  await expect(page.getByText("Restart it once to turn on update checks")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Check for new versions" })).toBeDisabled();
+});

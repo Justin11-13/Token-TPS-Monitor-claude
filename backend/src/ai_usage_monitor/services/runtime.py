@@ -20,6 +20,7 @@ from ai_usage_monitor.services.cli_login import CliLoginService
 from ai_usage_monitor.services.intelligence import IntelligenceService
 from ai_usage_monitor.services.settings import SettingsStore
 from ai_usage_monitor.services.speedtest import SpeedTestService
+from ai_usage_monitor.services.updates import UpdateService
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ class Runtime:
         )
         self.intelligence = IntelligenceService(cfg.data_dir, other_test_running=lambda: self.speedtest.running)
         self.cli_login = CliLoginService()
+        self.updates = UpdateService(lambda: bool(self.settings.get("update_check_enabled")))
         self._listeners: list[Callable[[int], None]] = []
         self._queue: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()

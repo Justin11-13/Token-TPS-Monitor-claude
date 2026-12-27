@@ -25,6 +25,8 @@ DEFAULTS: dict[str, Any] = {
     "speedtest_daily_claude": False,
     "speedtest_codex_model": "",
     "speedtest_claude_model": "",
+    # The only request this app sends by itself, so it is opt-in; see services/updates.py.
+    "update_check_enabled": False,
 }
 
 _INT_BOUNDS = {

@@ -571,6 +571,12 @@ def create_app(
             raise HTTPException(codes.get(exc.category, 503), exc.message) from exc
         return {"provider": provider, "window_open": True}
 
+    # -- new version ------------------------------------------------------------------------
+    @app.get("/api/v1/updates")
+    def get_updates(refresh: bool = False) -> dict[str, Any]:
+        status = runtime.updates.status(APP_VERSION, refresh)
+        return {**status, "checked_at": iso(status["checked_at"])}
+
     # -- websocket --------------------------------------------------------------------------
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:

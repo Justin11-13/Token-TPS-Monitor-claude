@@ -640,6 +640,8 @@ tr:hover .g-length > span, tr[data-shown="true"] .g-length > span { height: 18px
 .g-loading-tube > span { position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 5px; background: linear-gradient(90deg, var(--codex), var(--claude)); animation: g-slosh 1.25s cubic-bezier(.6, 0, .4, 1) infinite alternate; }
 .g-problem, .g-notice { padding: 13px 18px; border-radius: 20px; background: color-mix(in srgb, var(--destructive) 10%, var(--sheet)); color: var(--foreground); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--destructive) 55%, transparent); overflow-wrap: anywhere; }
 .g-notice { background: color-mix(in srgb, var(--partial) 10%, var(--sheet)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--partial) 45%, transparent); }
+.g-update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 20px; padding: 10px 12px 10px 22px; border-radius: 26px; background: var(--sheet); box-shadow: inset 0 0 0 1px var(--grid); animation: g-rise-soft .6s var(--ease) backwards; }
+.g-update-result { min-height: 44px; margin-top: 14px; }
 .g-sheet .g-problem { margin-top: 12px; }
 .g-empty { display: grid; align-content: center; justify-items: center; gap: 4px; min-height: 170px; padding: 28px 26px; text-align: center; }
 .g-empty > p:first-child { font-weight: 600; }

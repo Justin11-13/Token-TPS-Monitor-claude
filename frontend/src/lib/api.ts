@@ -21,6 +21,7 @@ import type {
   SpeedRunSummary,
   SpeedTestRow,
   SpeedTestStatus,
+  UpdateStatus,
 } from "./types";
 
 export class ApiError extends Error {
@@ -121,6 +122,7 @@ export const api = {
   diagnostics: () => get<Diagnostics>("diagnostics"),
   settings: () => get<SettingsResponse>("settings"),
   updateSettings: (values: Partial<SettingsValues>) => send<{ values: SettingsValues }>("PATCH", "settings", values),
+  updates: (refresh = false) => get<UpdateStatus>("updates", { refresh: refresh || null }),
   pause: () => send<{ paused: boolean }>("POST", "collector/pause"),
   resume: () => send<{ paused: boolean }>("POST", "collector/resume"),
   speedtestStatus: (refresh = false) => get<SpeedTestStatus>("speedtest/status", { refresh: refresh || null }),

@@ -3,7 +3,7 @@ import type {
   ActiveSession, Benchmark, BenchmarkGroup, CliLogins, CollectorStatus, Diagnostics, Health, IntelligenceBoard, IntelligenceCheck,
   IntelligenceRow, IntelligenceRun, IntelligenceStatus, Live, LiveRequest, LiveTurn, Overview,
   ProviderId, QuotaItem, RequestRow, Series, SessionDetail, SessionList, SessionSummary, SettingsResponse, SpeedTestRow,
-  SpeedTestStatus, TokenAgg, TpsGroup, TurnDetail,
+  SpeedTestStatus, TokenAgg, TpsGroup, TurnDetail, UpdateStatus,
 } from "../src/lib/types";
 
 /* Synthetic data only: no value here comes from a real log. */
@@ -206,7 +206,7 @@ function requests(turn: string): { items: RequestRow[] } {
 }
 
 const settings: SettingsResponse = {
-  values: { display_timezone: TZ, quota_freshness_minutes: 30, benchmark_min_samples: 20, live_window_minutes: 15, quota_alert_threshold_percent: 90, quota_alerts_enabled: false, speedtest_daily_enabled: false, speedtest_daily_time: "09:00", speedtest_daily_codex: true, speedtest_daily_claude: false, speedtest_codex_model: "", speedtest_claude_model: "" },
+  values: { display_timezone: TZ, quota_freshness_minutes: 30, benchmark_min_samples: 20, live_window_minutes: 15, quota_alert_threshold_percent: 90, quota_alerts_enabled: false, speedtest_daily_enabled: false, speedtest_daily_time: "09:00", speedtest_daily_codex: true, speedtest_daily_claude: false, speedtest_codex_model: "", speedtest_claude_model: "", update_check_enabled: false },
   roots: [], data_dir: "C:/synthetic/ai-usage-monitor", telemetry: { enabled: false, state: "off" },
 };
 
@@ -308,6 +308,12 @@ export function intelligence(provider: string | null): IntelligenceBoard {
   return { suite_version: 1, min_baseline_runs: 2, rows: rows.filter((x) => inScope(provider).includes(x.provider)) };
 }
 
+/** As the backend answers: nothing is known while the check is off. */
+function updates(enabled: boolean): UpdateStatus {
+  const known = { latest: "9.9.0", update_available: true, url: "https://example.test/releases/tag/v9.9.0", checked_at: ago(1) };
+  return { enabled, current: health.version, latest: null, update_available: false, url: null, checked_at: null, error: null, ...(enabled ? known : {}) };
+}
+
 /** Answers every API call of the dashboard with synthetic data. */
 export async function mockApi(page: Page) {
   const state = { paused: false, values: { ...settings.values }, logins: cliLogins(), polls: 0, quiz: null as IntelligenceRun | null };
@@ -382,6 +388,7 @@ export async function mockApi(page: Page) {
       case "sessions/detail": return json(detail(params.get("key") ?? ""));
       case "turns/requests": return json(requests(params.get("turn_key") ?? ""));
       case "settings": return json({ ...settings, values: state.values });
+      case "updates": return json(updates(state.values.update_check_enabled));
       case "diagnostics": return json(diagnostics);
       case "speedtest/status": return json(speedStatus);
       case "speedtest/runs": return json({ items: speedRuns });

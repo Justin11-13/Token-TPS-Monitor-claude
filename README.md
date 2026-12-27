@@ -190,8 +190,31 @@ irm https://claude.ai/install.ps1 | iex
 
 `login.bat` 只启动官方命令 `codex login` 或 `claude auth login`，凭据由 CLI 自己保存。本应用不接触密码或 Token，只向 CLI 查询“是否已登录”（`codex login status`、`claude auth status`）。
 
+## 更新提醒
+
+默认关闭。在 **Settings → Updates** 打开 **Check for new versions** 后，后端会在 Dashboard 打开期间每天向 GitHub 查询一次最新 Release；失败后最多每小时重试一次，也可以按 **Check now** 立即检查。有更高版本时，每个页面顶部显示版本号和 Release 链接，按 **Dismiss** 只隐藏这一版。程序不会自动下载或安装。
+
+请求不含用量数据、当前版本或设备标识；和访问任何网站一样，GitHub 能看到你的 IP 地址。关闭时不发送任何请求。查询的仓库必须公开且至少有一个正式 Release，否则显示“No published version was found on GitHub”。
+
+源码版更新方法：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\stop.ps1
+git pull
+cd backend; uv sync; cd ..
+cd frontend; npm install; npm run build; cd ..
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1
+```
+
+### 发布新版本
+
+1. 把 `backend/pyproject.toml`、`backend/src/ai_usage_monitor/api/app.py` 的 `APP_VERSION` 和 `frontend/package.json` 改成同一个版本号，再运行 `uv lock` 与 `npm install` 更新两个 lockfile；后端测试会检查三处是否一致。
+2. 提交并推送，在 GitHub 创建 tag 为 `v<版本号>`（如 `v0.2.0`）的 Release，并写明变更。草稿、Pre-release 和 `v1.0.0-beta` 这类标签不会触发提醒。
+3. 仓库改名或迁移时，同步修改 `backend/src/ai_usage_monitor/services/updates.py` 的 `REPOSITORY`。
+
 ## 隐私与安全
 
 - 只读取已知产品目录（`~/.codex/sessions`、`~/.codex/archived_sessions`、`~/.claude/projects`，或 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` 指定位置）中的 `*.jsonl` 与 Codex 压缩归档 `*.jsonl.zst`，不修改、不删除原始日志。
 - 数据库只保存白名单元数据：ID、时间、模型 / Effort / speed、Token 计数、工作目录（仅本机使用；导出不含路径）。
+- 默认不访问互联网。只有你运行 Speed Test 或 Intelligence Test（包括你开启的每日定时测速）、安装或登录 CLI，或打开更新提醒时才会联网。
 - 服务只绑定 Loopback，校验 Host / Origin；修改类请求需要 Dashboard 自定义请求头；错误记录只含类别和行号。
