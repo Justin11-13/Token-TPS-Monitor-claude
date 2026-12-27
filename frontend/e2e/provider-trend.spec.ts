@@ -14,7 +14,7 @@ test("daily curves compare provider values without stacking", async ({ page }) =
     await route.fulfill({ response, json: data });
   });
   await page.goto("/");
-  const curves = page.locator("section").filter({ hasText: "Token usage · last 14 days" }).locator(".recharts-area-area");
+  const curves = page.getByRole("region", { name: "Token usage, last 14 days" }).locator(".g-plot:not(.g-reflection) .recharts-area-area");
   // Both series use the same zero baseline. Compare heights even when the axis rescales.
   const ratio = () => curves.evaluateAll((paths) => {
     const baseline = Math.max(...paths.map((path) => {

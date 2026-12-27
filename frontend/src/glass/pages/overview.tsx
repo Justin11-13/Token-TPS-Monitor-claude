@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import type { SeriesDef } from "@/components/charts";
+import type { SeriesDef } from "@/lib/series";
 import { PartialMark, PROVIDER_META } from "@/components/common";
 import { api } from "@/lib/api";
 import { useFilters } from "@/lib/filters";

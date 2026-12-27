@@ -28,7 +28,7 @@ Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、T
 
 ```text
 backend/    Python 3.12 · FastAPI · SQLite (WAL) · watchdog   采集、去重、统计、REST/WebSocket
-frontend/   React · TypeScript · Vite · Tailwind CSS · shadcn/ui · Recharts   七页面 Dashboard
+frontend/   React · TypeScript · Vite · Tailwind CSS · Radix UI · Recharts   七页面 Dashboard
 tests/fixtures/golden/   合成 Golden Dataset（JSONL）与人工计算的 expected.json
 docs/       数据源与 Adapter 契约
 scripts/    启动、停止、快捷方式、CLI 登录与 .exe 构建脚本
@@ -40,16 +40,11 @@ release/    已构建的 AI-Usage-Monitor.exe
 
 ## Dashboard
 
-提供 Overview、Live Monitor、Token Analytics、Model Benchmark、Speed Test、Sessions 和 Settings 七个页面，有两个可切换的界面版本，读取相同的 API、筛选和缓存：
+提供 Overview、Live Monitor、Token Analytics、Model Benchmark、Speed Test、Sessions 和 Settings 七个页面，使用液态玻璃界面：顶部横向玻璃导航（宽度 1000 px 及以下移到底部）、右上角悬浮工具栏、每页一个主图区。
 
-| 版本 | 外观 | 切换到另一版 |
-| --- | --- | --- |
-| Liquid glass（默认） | 顶部横向玻璃导航（宽度 1000 px 及以下移到底部）、右上角悬浮工具栏、每页一个主图区 | 工具栏最右的按钮，或 Settings → Appearance → Interface |
-| Classic | 悬浮 Header、底部胶囊导航、统一圆角卡片 | Header 最右的按钮，或 Settings → Interface |
+首次打开默认浅色，主题（`aium.theme`）保存在本机浏览器；切换主题或页面都保留 Provider / Project / Model 筛选。支持键盘焦点、Skip to content、safe area 与 reduced motion。
 
-首次打开默认浅色。界面版本（`aium.ui`）与主题（`aium.theme`）保存在本机浏览器；切换版本、主题或页面都保留 Provider / Project / Model 筛选。两个版本都支持键盘焦点、Skip to content、safe area 与 reduced motion。
-
-新版代码在 `frontend/src/glass/`，与旧版共用 `frontend/src/lib/` 和 `frontend/src/hooks/` 中的数据处理，因此两版数字一致：
+页面代码在 `frontend/src/glass/`，数据处理在 `frontend/src/lib/` 和 `frontend/src/hooks/`：
 
 - 液态玻璃由 `liquid.ts` 按每个面板的实际尺寸生成位移贴图，通过 SVG filter 折射背后的内容。只有 Chromium（Chrome、Edge）支持，其他浏览器显示磨砂玻璃；系统开启“减少透明度”时改为不透明面板。
 - 动效使用 CSS、Web Animations 与 View Transitions，没有新增依赖。系统开启“减少动态效果”时直接到达结果，不播放移动。
@@ -133,17 +128,41 @@ powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1
 | 前端浏览器回归 | `npm run e2e` |
 | 前端 lint / 类型 / 构建 | `npm run lint`、`npm run typecheck`、`npm run build` |
 
-Playwright 自动启动独立的 Loopback 后端与 Vite，使用 `backend/.data-ui-qa` 空数据库并传入 `--no-collect`，不读取真实日志、不运行实际模型测速。回归覆盖 360、390、768、1024、1440 px、两种界面版本、两种主题及导航 / 筛选 / 键盘操作。`glass.spec.ts` 使用 `e2e/fixtures.ts` 的合成数据检查新版，包括折射和每类控件的动效；其余 spec 检查 Classic。
+Playwright 自动启动独立的 Loopback 后端与 Vite，使用 `backend/.data-ui-qa` 空数据库并传入 `--no-collect`，不读取真实日志、不运行实际模型测速。回归覆盖 360、390、768、1024、1440 px、两种主题及导航 / 筛选 / 键盘操作。`glass.spec.ts` 使用 `e2e/fixtures.ts` 的合成数据检查各页面，包括折射和每类控件的动效；`intelligence.spec.ts` 检查智能测试；`navigation.spec.ts` 检查空数据库下的页面。
 
 可用环境变量调整：`AIUM_E2E_CHANNEL=chrome`（或 `msedge`）使用已安装的浏览器，不需下载 Playwright 自带的浏览器；`AIUM_E2E_PORT`、`AIUM_E2E_API_PORT` 与 `AIUM_E2E_DATA_DIR` 让多组测试同时运行，每组需使用不同的端口和数据目录。
 
 Golden Dataset 修改方法：编辑 `tests/fixtures/golden/build_fixtures.py` 后运行它重新生成 JSONL，并手工更新 `expected.json`（期望值不能由被测实现生成）。
 
+## 模型排行榜
+
+Model Benchmark 页按所选指标排列模型：
+
+| 指标 | 来自真实任务日志 | 来自 Speed Test |
+| --- | --- | --- |
+| Generation / Request | Codex | Codex、Claude |
+| End-to-End | Codex、Claude | — |
+| Intelligence | — | —（见下一节） |
+
+Claude Code 的日志只记录任务何时开始和结束，没有首 Token 时间和请求耗时，因此真实任务无法计算 Generation / Request TPS。筛选 Claude 时默认显示 End-to-End；运行 Speed Test 后，结果以单独的 “Claude · Speed Test” 分组进入另外两个指标，不与真实任务合并。
+
+## 智能测试（Intelligence Test）
+
+在 Model Benchmark 选择 **Intelligence**，按 **Test Codex** / **Test Claude** 对一个模型运行固定的 12 道题（计算、计数、逻辑、代码追踪、状态追踪、规划各 2 题）。每题是一次独立请求，禁用工具和个人指令，由程序核对简短答案，不由另一个模型评分。每次测试发出 12 次请求，比 Speed Test 消耗更多额度；只在点击时运行，没有定时。
+
+- **排名**：正确率及其 95% 区间。区间重叠的模型，先后顺序并不确定。
+- **降智检查**：把最近 24 小时内的测试与同一模型、同一 Effort 更早的测试逐题比较。假设能力没有变化，若出现这么低成绩的概率低于 5%，显示 Possible drop；低于 1% 显示 Likely drop。
+- 至少有 2 次更早的测试才会检查。趁模型表现正常时在不同日期多测几次，更容易发现较小的下降。
+- 超时、服务错误或使用了工具的回答不计分，也不算答错。
+- 12 道题只能发现同一模型的变化，不代表模型的全部能力；一次低分可能是偶然，应重测确认。
+
+结果保存在数据目录的 `intelligence.sqlite3`，不保存回答内容。细节见 [docs/data-sources.md](docs/data-sources.md#智能测试intelligence-test)。
+
 ## Speed Test
 
 Dashboard 的 Speed Test 页面在你点击时（或开启默认关闭的每日定时后）通过本机已登录的 Codex / Claude CLI 发送一个固定的合成提示词，实时显示流式输出并测量 TTFT、Streaming / Generation / End-to-End TPS。每次测试会消耗少量额度；生成文本不保存。
 
-新版界面里 Codex 与 Claude 各有一条流道，每个光点是一个 token，按所选那次测试的实测平均速度重放：越密表示越快。这是重放，不是实时监控；测试进行中显示的是按已收到字符估算的速度，并标为 Live estimate。没有测试记录时流道为空并显示 N/A。**Pause motion** 可以停住画面，系统开启“减少动态效果”时只显示静止的一刻。
+Codex 与 Claude 各有一条流道，每个光点是一个 token，按所选那次测试的实测平均速度重放：越密表示越快。这是重放，不是实时监控；测试进行中显示的是按已收到字符估算的速度，并标为 Live estimate。没有测试记录时流道为空并显示 N/A。**Pause motion** 可以停住画面，系统开启“减少动态效果”时只显示静止的一刻。
 
 细节见 [docs/data-sources.md](docs/data-sources.md#主动测速speed-test)。
 

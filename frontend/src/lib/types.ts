@@ -397,6 +397,69 @@ export interface SpeedTestStatus {
   prompt: string;
 }
 
+export type IntelligenceOutcome = "correct" | "wrong" | "no_answer" | "error" | "tool_used";
+
+export interface IntelligenceRun {
+  run_id: string;
+  provider: ProviderId;
+  model: string | null;
+  effort: string | null;
+  status: string;
+  started_at: number;
+  /** Empty for a run from before the backend was restarted. */
+  answers: { question_id: string; outcome: IntelligenceOutcome }[];
+  error_category: string | null;
+  error_message: string | null;
+}
+
+export interface IntelligenceStatus {
+  running: boolean;
+  run: IntelligenceRun | null;
+  suite_version: number;
+  questions: { id: string; title: string; category: string }[];
+}
+
+interface Tally { correct: number; graded: number }
+
+export interface IntelligenceCheck {
+  status: "baseline" | "no_drop" | "possible_drop" | "likely_drop";
+  recent_runs: number;
+  baseline_runs: number;
+  runs_needed: number;
+  p_value: number | null;
+  recent_score: number | null;
+  baseline_score: number | null;
+  alert_score: number | null;
+  recent_reasoning_tokens: number | null;
+  baseline_reasoning_tokens: number | null;
+  recent_output_tokens: number | null;
+  baseline_output_tokens: number | null;
+  recent_duration_ms: number | null;
+  baseline_duration_ms: number | null;
+}
+
+export interface IntelligenceRow extends Tally {
+  rank: number | null;
+  provider: ProviderId;
+  model: string | null;
+  effort: string | null;
+  runs: number;
+  ungraded: number;
+  score: number | null;
+  /** 95 % interval of the score. */
+  interval: [number, number] | null;
+  categories: ({ category: string } & Tally)[];
+  questions: { id: string; title: string; category: string; recent: Tally; earlier: Tally }[];
+  check: IntelligenceCheck;
+  history: ({ run_id: string; started_at: number; duration_s: number; client_version: string | null; other_models: string[] } & Tally)[];
+}
+
+export interface IntelligenceBoard {
+  suite_version: number;
+  min_baseline_runs: number;
+  rows: IntelligenceRow[];
+}
+
 export interface CliLogin {
   available: boolean;
   source: string | null;

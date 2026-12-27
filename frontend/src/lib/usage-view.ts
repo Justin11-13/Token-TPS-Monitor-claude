@@ -1,4 +1,4 @@
-import { SERIES_COLORS, type SeriesDef } from "@/components/charts";
+import { SERIES_COLORS, type SeriesDef } from "@/lib/series";
 import { PROVIDER_META } from "@/components/common";
 import type { ProviderId, Series, TokenAgg, TokenField } from "@/lib/types";
 import type { Gran } from "@/lib/usage-range";

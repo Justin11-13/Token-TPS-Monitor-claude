@@ -1,4 +1,4 @@
-import type { Overview, ProviderId, QuotaItem, Quotas, Series, TokenAgg } from "@/lib/types";
+import type { Overview, ProviderId, QuotaItem, Quotas } from "@/lib/types";
 
 const PROVIDERS: ProviderId[] = ["codex", "claude"];
 const CODEX_ONLY: ProviderId[] = ["codex"];
@@ -7,10 +7,6 @@ const CLAUDE_ONLY: ProviderId[] = ["claude"];
 export function providersInScope(provider: string): ProviderId[] {
   // Stable references keep memoised chart data (and its animations) from restarting on every render.
   return provider === "codex" ? CODEX_ONLY : provider === "claude" ? CLAUDE_ONLY : PROVIDERS;
-}
-
-export function seriesValues(s: Series, field: keyof TokenAgg, providers: ProviderId[]): number[] {
-  return s.buckets.map((b) => Number((providers.length > 1 ? b.total : b.groups[providers[0]])?.[field]) || 0);
 }
 
 export const PERIODS: { key: keyof Overview["periods"]; label: string }[] = [

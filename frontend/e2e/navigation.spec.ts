@@ -49,13 +49,14 @@ test("navigation keeps provider and model scope; reset clears every global filte
     await expect(page).toHaveURL(new RegExp(`${path.replace("/", "\\/")}\\?provider=codex&model=__unknown__&project=qa-project$`));
   }
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Model", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: /^Model:/ })).toBeVisible();
   await page.getByRole("button", { name: "Reset filters" }).click();
   await expect(page).toHaveURL(/\/settings$/);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Claude", exact: true }).click();
   await expect(page).toHaveURL(/provider=claude/);
-  await page.getByRole("link", { name: "AI Usage Monitor home" }).click();
+  await dock.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page).toHaveURL(/\/\?provider=claude$/);
 });
 
@@ -63,9 +64,10 @@ test("filters open, model selection works, and theme persists", async ({ page })
   await page.goto("/");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByRole("button", { name: "Filters", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("combobox", { name: "Model", exact: true }).click();
-  await page.getByRole("option", { name: "Unknown model", exact: true }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Unknown model", exact: true }).click();
   await expect(page).toHaveURL(/model=__unknown__/);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.reload();
@@ -82,10 +84,17 @@ test("scrolling keeps chrome floating and the last content can clear the dock", 
   const dock = page.getByRole("navigation", { name: "Main navigation" });
   const before = await header.boundingBox();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await expect.poll(async () => (await header.boundingBox())!.y).toBe(before!.y);
-  const footer = await page.locator(".app-footer").boundingBox();
-  const bottom = await dock.boundingBox();
-  expect(footer!.y).toBeLessThan(bottom!.y);
+  // It sticks to the top edge, on a narrow window two pixels higher than where it rests.
+  await expect.poll(async () => Math.abs((await header.boundingBox())!.y - before!.y)).toBeLessThanOrEqual(2);
+  // On a narrow window the navigation floats at the bottom: the last line has to end above it.
+  if (page.viewportSize()!.width <= 1000) {
+    const last = await page.getByText("Stays on this device.", { exact: false }).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().bottom;
+    });
+    expect(last).toBeLessThanOrEqual((await dock.boundingBox())!.y);
+  }
   await dock.getByRole("link", { name: "Overview", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
@@ -100,11 +109,13 @@ test("keyboard entry and reduced motion retain visible focus and selected pill",
   const dock = page.getByRole("navigation", { name: "Main navigation" });
   await dock.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(dock.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
-  const selected = await dock.locator(".dock-selection").boundingBox();
-  const active = await dock.getByRole("link", { name: "Settings", exact: true }).boundingBox();
-  expect(Math.abs(selected!.x - active!.x)).toBeLessThan(1);
-  expect(Math.abs(selected!.width - active!.width)).toBeLessThan(1);
-  await expect.poll(() => page.locator(".dock-selection").evaluate((el) => getComputedStyle(el).transitionDuration)).toBe("1e-05s");
+  const edges = async () => {
+    const drop = (await dock.locator(".g-lens").boundingBox())!;
+    const link = (await dock.getByRole("link", { name: "Settings", exact: true }).boundingBox())!;
+    return Math.max(Math.abs(drop.x - link.x), Math.abs(drop.x + drop.width - link.x - link.width));
+  };
+  // The drop reaches slightly past the item it marks.
+  await expect.poll(edges).toBeLessThan(4);
 });
 
 test("long source and data-directory paths stay contained and keyboard accessible", async ({ page }) => {

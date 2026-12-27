@@ -15,6 +15,61 @@ def out(obj: dict) -> None:
     sys.stdout.flush()
 
 
+def say(text: str) -> None:
+    delta = {"delta": text, "itemId": "m", "threadId": "thr-1", "turnId": "turn-1"}
+    out({"method": "item/agentMessage/delta", "params": delta})
+
+
+def codex_quiz(mode: str) -> None:
+    """Answers an isolated prompt: ``quiz`` repeats the last word of the question, other modes misbehave."""
+    for raw in sys.stdin:
+        msg = json.loads(raw)
+        method = msg.get("method")
+        if method == "initialize":
+            out({"id": msg["id"], "result": {"userAgent": "ai-usage-monitor/9.8.7 (Test; x86_64)"}})
+        elif method == "thread/start":
+            config = msg["params"]["config"]
+            assert config["features.shell_tool"] is False and config["web_search"] == "disabled"
+            result = {"thread": {"id": "thr-1"}, "model": msg["params"].get("model", "gpt-fake")}
+            out({"id": msg["id"], "result": {**result, "reasoningEffort": "medium"}})
+        elif method == "turn/start":
+            out({"id": msg["id"], "result": {}})
+            question = msg["params"]["input"][0]["text"].splitlines()[0]
+            if mode == "quiz-reroute":
+                out({"method": "model/rerouted", "params": {"fromModel": "gpt-fake", "toModel": "gpt-small"}})
+            if mode == "quiz-tool":
+                out({"method": "item/started", "params": {"item": {"type": "commandExecution", "id": "c"}}})
+            if mode == "quiz-limit" and question.endswith("two"):
+                error = {"message": "You've hit your usage limit"}
+                out({"method": "error", "params": {"error": error, "threadId": "thr-1", "willRetry": False}})
+                continue
+            if mode == "quiz-hang":
+                time.sleep(60)
+            out({"method": "item/started", "params": {"item": {"type": "agentMessage", "id": "a"}}})
+            say("ANSWER: a first idea")
+            out({"method": "item/started", "params": {"item": {"type": "agentMessage", "id": "b"}}})
+            time.sleep(0.01)
+            say(f"So the result is\nANSWER: {question.split()[-1]}")
+            total = {"inputTokens": 100, "cachedInputTokens": 0, "outputTokens": 90, "reasoningOutputTokens": 60}
+            last = {**total, "inputTokens": 50} if mode == "quiz-hidden-tool" else total
+            out({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": last, "total": total}}})
+            out({"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
+
+
+def claude_quiz() -> None:
+    args = sys.argv
+    assert "--safe-mode" in args and args[args.index("--tools") + 1] == ""
+    question = sys.stdin.read()
+    assert question not in args  # several lines do not survive a .cmd shim
+    out({"type": "system", "subtype": "init", "model": "claude-fake-1", "claude_code_version": "2.1.0"})
+    out({"type": "system", "subtype": "status", "status": "requesting"})
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-fake-1"}}})
+    delta = {"type": "text_delta", "text": f"**ANSWER: {question.splitlines()[0].split()[-1]}**"}
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": delta}})
+    out({"type": "stream_event", "event": {"type": "message_stop"}})
+    out({"type": "result", "is_error": False, "result": "x", "usage": {"input_tokens": 10, "output_tokens": 20}})
+
+
 def codex(mode: str) -> None:
     for raw in sys.stdin:
         msg = json.loads(raw)
@@ -176,4 +231,7 @@ def claude(mode: str) -> None:
 
 if __name__ == "__main__":
     provider, mode = sys.argv[1], sys.argv[2]
-    codex(mode) if provider == "codex" else claude(mode)
+    if mode.startswith("quiz"):
+        codex_quiz(mode) if provider == "codex" else claude_quiz()
+    else:
+        codex(mode) if provider == "codex" else claude(mode)

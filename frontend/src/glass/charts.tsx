@@ -3,7 +3,7 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
   type TooltipContentProps,
 } from "recharts";
-import type { SeriesDef } from "@/components/charts";
+import type { SeriesDef } from "@/lib/series";
 import { fmtTokens } from "@/lib/format";
 
 export type Row = Record<string, string | number | null>;

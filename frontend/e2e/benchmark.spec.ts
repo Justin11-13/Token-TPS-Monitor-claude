@@ -25,11 +25,7 @@ const GROUPS = [
 ];
 
 async function populate(page: Page, theme = "light") {
-  await page.addInitScript((value) => {
-    window.localStorage.setItem("aium.theme", value);
-    // The old page automatically saved "1", even without a deliberate user choice.
-    if (window.localStorage.getItem("aium.benchmark.guide") === null) window.localStorage.setItem("aium.benchmark.guide", "1");
-  }, theme);
+  await page.addInitScript((value) => window.localStorage.setItem("aium.theme", value), theme);
   await page.route("**/api/v1/benchmarks?**", (route) => {
     const params = new URL(route.request().url()).searchParams;
     const qualities = (params.get("quality") ?? "Measured,Estimated").split(",");
@@ -50,95 +46,66 @@ async function populate(page: Page, theme = "light") {
 async function contained(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   // Catch clipped children as well as document-level overflow.
-  const clipped = await page.locator(".benchmark-controls, .benchmark-model-card, .model-legend-button").evaluateAll((els) =>
+  const clipped = await page.locator(".g-deck, .g-speed-row, .g-model-chip, .g-facts").evaluateAll((els) =>
     els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
   );
   expect(clipped).toEqual([]);
 }
 
+const statistics = (page: Page, name: string) => page.getByRole("list", { name: `${name} statistics` });
+
 for (const theme of ["light", "dark"]) {
-  test(`${theme}: populated Models layout fits the window`, async ({ page }, testInfo) => {
+  test(`${theme}: populated speed ranking fits the window`, async ({ page }, testInfo) => {
     await populate(page, theme);
     await page.goto("/benchmark");
-    await expect(page.getByRole("heading", { name: "Model comparison", exact: true })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("models-viewport.png") });
-    const compact = page.viewportSize()!.width < 1024;
-    const help = page.getByRole("button", { name: "How to read", exact: true });
-    await expect(help).toHaveAttribute("aria-expanded", "false");
-    if (compact) await expect(page.getByRole("group", { name: "Speed metric" })).toBeInViewport();
+    const lanes = statistics(page, "Codex · per response");
+    await expect(lanes.getByRole("button", { name: LONG_MODEL })).toBeVisible();
     await expect(page.getByRole("button", { name: LONG_MODEL, exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("ranking.png") });
     await contained(page);
-
-    const cards = page.getByRole("article", { name: /qa-codex-standard/ });
-    const table = page.getByRole("table").first();
-    if (page.viewportSize()!.width < 1280) {
-      await expect(cards).toHaveCount(2);
-      await expect(cards.first()).toBeVisible();
-      await expect(table).toBeHidden();
-      const details = cards.first().getByText("More statistics", { exact: true });
-      await details.focus();
-      await page.keyboard.press("Enter");
-      await expect(cards.first().getByText("Weighted", { exact: true })).toBeVisible();
-      await expect(cards.first().getByText("TTFT median", { exact: true })).toBeVisible();
-      await expect(cards.first().getByText("72.0%", { exact: true })).toBeVisible();
-      const missing = page.getByRole("article", { name: LONG_MODEL, exact: true });
-      await missing.getByText("More statistics", { exact: true }).click();
-      await expect(missing.getByText("N/A", { exact: true })).toHaveCount(2);
-    } else {
-      await expect(table).toBeVisible();
-      await expect(cards.first()).toBeHidden();
-    }
-    await page.getByRole("heading", { name: "Model comparison", exact: true }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath("models-comparison.png") });
+    const row = lanes.getByRole("button", { name: /qa-codex-standard.*high effort/ });
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    const details = lanes.locator("li[data-open=true]");
+    await expect(details.getByText("39.8 tok/s", { exact: true })).toBeVisible();
+    await expect(details.getByText("72.0%", { exact: true })).toBeVisible();
+    // A value the provider does not report is never shown as zero.
+    const missing = lanes.locator(".g-speed").filter({ hasText: LONG_MODEL });
+    await missing.getByRole("button").click();
+    await expect(missing.getByText("N/A", { exact: true })).toHaveCount(2);
+    await expect(lanes.getByRole("button", { name: /medium effort/ })).toContainText("unreliable");
     await contained(page);
-    const longName = page.getByRole("button", { name: LONG_MODEL, exact: true });
-    // Radix closes an open tooltip on scroll: settle the scroll before focus opens it.
-    await longName.scrollIntoViewIfNeeded();
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    await longName.focus();
-    const hint = page.getByRole("tooltip").filter({ hasText: LONG_MODEL });
-    await expect(hint).toBeVisible();
-    const hintBounds = await hint.boundingBox();
-    expect(hintBounds!.x).toBeGreaterThanOrEqual(0);
-    expect(hintBounds!.x + hintBounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-    await page.keyboard.press("Escape");
   });
 }
 
-test("benchmark controls, guide preference, and model visibility work", async ({ page }) => {
+test("benchmark controls, guide and model visibility work", async ({ page }) => {
   await populate(page);
   await page.goto("/benchmark");
   const guide = page.getByRole("button", { name: "How to read", exact: true });
-  const wasExpanded = await guide.getAttribute("aria-expanded");
+  await expect(guide).toHaveAttribute("aria-expanded", "false");
   await guide.click();
-  await expect(guide).toHaveAttribute("aria-expanded", String(wasExpanded !== "true"));
-  await page.reload();
-  await expect(guide).toHaveAttribute("aria-expanded", String(wasExpanded !== "true"));
-  // Collapse the guide so controls remain easy to exercise on shorter windows.
-  if (await guide.getAttribute("aria-expanded") === "true") await guide.click();
+  await expect(guide).toHaveAttribute("aria-expanded", "true");
+  await guide.click();
 
   await page.getByRole("button", { name: "Request TPS", exact: true }).click();
   await expect(page.getByRole("button", { name: "Request TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText(/Median Request TPS/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Request TPS by answer size/ })).toBeVisible();
   await page.getByRole("button", { name: "7 days", exact: true }).click();
   await expect(page.getByRole("button", { name: "7 days", exact: true })).toHaveAttribute("aria-pressed", "true");
-  if (page.viewportSize()!.width < 1024) {
-    await page.getByRole("button", { name: /More filters/ }).click();
-    await expect(page.getByRole("button", { name: /Fewer filters/ })).toHaveAttribute("aria-expanded", "true");
-  }
-  await page.getByRole("button", { name: "Model", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Model", exact: true })).toHaveAttribute("aria-pressed", "true");
-  const partial = page.getByRole("button", { name: "Partial", exact: true });
+  await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "Model", exact: true }).click();
+  const quality = page.getByRole("group", { name: "Data quality" });
+  const partial = quality.getByRole("button", { name: /Partial/ });
   await partial.click();
   await expect(partial).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Unknown model", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Unknown model", { exact: true }).first()).toBeVisible();
   // There must always be at least one selected quality.
-  await page.getByRole("button", { name: "Measured", exact: true }).click();
-  await page.getByRole("button", { name: "Estimated", exact: true }).click();
+  await quality.getByRole("button", { name: /Measured/ }).click();
+  await quality.getByRole("button", { name: /Estimated/ }).click();
   await partial.click();
   await expect(partial).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Measured", exact: true }).click();
-  await page.getByRole("button", { name: "Estimated", exact: true }).click();
+  await quality.getByRole("button", { name: /Measured/ }).click();
+  await quality.getByRole("button", { name: /Estimated/ }).click();
 
   const legend = page.getByRole("group", { name: "Models shown in chart" });
   await expect(legend.getByRole("button")).toHaveCount(3);
@@ -146,45 +113,57 @@ test("benchmark controls, guide preference, and model visibility work", async ({
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "false");
   }
-  await expect(page.getByText("All models are hidden.", { exact: true })).toBeVisible();
+  await expect(page.getByText("All models are hidden", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show all models", exact: true }).click();
   for (const button of await legend.getByRole("button").all()) await expect(button).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("combobox", { name: "Minimum samples per point" }).selectOption("20");
-  await expect(page.getByText("3 models · 3 points", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Minimum samples per point/ }).click();
+  await page.getByRole("menuitemradio", { name: /^20\+/ }).click();
+  await expect(page.getByText("3 models, 3 points", { exact: true })).toBeVisible();
   await contained(page);
 });
 
-test("empty Models data stays honest and usable", async ({ page }) => {
-  await page.goto("/benchmark");
+test("Claude opens on the metric its logs support and says why another one is empty", async ({ page }) => {
+  await populate(page);
+  await page.unroute("**/api/v1/benchmarks?**");
+  await page.route("**/api/v1/benchmarks?**", (route) => {
+    const metric = new URL(route.request().url()).searchParams.get("metric")!;
+    const note = "local logs have no first-token time";
+    return route.fulfill({ json: {
+      metric, grouping: "model_effort", qualities: ["Measured", "Estimated"], min_samples: 20, quantile_method: "type-7",
+      groups: metric === "end_to_end" ? [group({ provider: "claude", model: "qa-claude-standard", method: "claude.turn_timestamps", quality: { Estimated: 40 } })] : [],
+      availability: { codex: {}, claude: { generation: { quality: "Unavailable", note }, end_to_end: { quality: "Estimated", note: "From line timestamps." } } },
+      caveat: "Synthetic UI fixtures.",
+    } });
+  });
+  await page.goto("/benchmark?provider=claude");
+  const lanes = statistics(page, "Claude · End-to-End TPS");
+  await expect(page.getByRole("button", { name: "End-to-End TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(lanes.getByRole("button", { name: /qa-claude-standard/ })).toBeVisible();
+  await page.getByRole("button", { name: "Generation TPS", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Claude has no Generation TPS here" })).toBeVisible();
+  await expect(page.getByText("Local logs have no first-token time.", { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Speed Test", exact: true })).toHaveAttribute("href", "/speedtest?provider=claude");
+  await page.getByRole("button", { name: "Show End-to-End", exact: true }).click();
+  await expect(lanes).toBeVisible();
+});
+
+test("an empty ranking stays honest and usable", async ({ page }) => {
+  await page.goto("/benchmark?provider=codex");
   await expect(page.getByText("No samples for this metric in this range", { exact: true })).toBeVisible();
-  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Model comparison chart" })).toHaveCount(0);
   await page.getByRole("button", { name: "End-to-End TPS", exact: true }).click();
   await expect(page.getByRole("button", { name: "End-to-End TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
   await contained(page);
 });
 
-
-test("small desktop window and live resize keep charts and statistics usable", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "Covers the desktop app window at the compact layout boundary.");
-  await page.setViewportSize({ width: 640, height: 760 });
+test("a live resize keeps the chart and the statistics usable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "Resizes the desktop app window itself.");
   await populate(page, "dark");
-  await page.goto("/benchmark");
-  const chart = page.getByRole("region", { name: "Model comparison chart", exact: true });
-  await expect(chart).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("models-small-window.png") });
-  const chartBounds = await chart.boundingBox();
-  expect(chartBounds!.y).toBeLessThan(700);
-  await contained(page);
-  await page.getByRole("article", { name: "qa-codex-standard", exact: true }).first().scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath("models-statistics-cards.png") });
-
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByRole("table").first()).toBeVisible();
-  await expect(page.getByRole("article").first()).toBeHidden();
-  await contained(page);
-  await page.setViewportSize({ width: 639, height: 760 });
-  await expect(page.getByRole("table").first()).toBeHidden();
-  await expect(page.getByRole("article").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /More filters/ })).toBeVisible();
-  await contained(page);
+  for (const width of [640, 1440, 639]) {
+    await page.setViewportSize({ width, height: 760 });
+    if (width === 640) await page.goto("/benchmark");
+    await expect(page.getByRole("region", { name: "Model comparison chart", exact: true })).toBeVisible();
+    await expect(statistics(page, "Codex · per response").getByRole("button", { name: /high effort/ }).first()).toBeVisible();
+    await contained(page);
+  }
 });

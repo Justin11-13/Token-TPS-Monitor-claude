@@ -8,24 +8,18 @@ import { fmtBytes, fmtInt, fmtRelative } from "@/lib/format";
 import { revealFrom } from "@/lib/motion";
 import { useRestart } from "@/lib/restart";
 import { useTheme } from "@/lib/theme";
+import { TIMEZONES } from "@/lib/timezones";
 import type { Capability, Diagnostics, SettingsValues } from "@/lib/types";
-import { useUiVersion, type UiVersion } from "@/lib/ui-version";
-import { TIMEZONES } from "@/pages/Settings";
 import { CliCards, HowToOpen } from "../cli-setup";
 import { Button, buttonClass, Dot, Fact, Loading, PageHead, Picker, Problem, Section, Segmented, Stepper, Swap, TableFrame, Toggle } from "../ui";
 
 function Appearance() {
-  const { ui, setUi } = useUiVersion();
   const { theme, toggle } = useTheme();
   return (
-    <Section title="Appearance" note="Remembered in this browser. Both interfaces show the same data.">
+    <Section title="Appearance" note="Remembered in this browser">
       <div className="g-rows">
         <div>
-          <span>Interface<p>Classic is the layout from before the redesign</p></span>
-          <Segmented<UiVersion> label="Interface" value={ui} options={[{ value: "glass", label: "Liquid glass" }, { value: "classic", label: "Classic" }]} onChange={(v, origin) => { if (v !== ui) revealFrom(origin, () => setUi(v)); }} />
-        </div>
-        <div>
-          <span>Theme<p>Applies to both interfaces</p></span>
+          <span>Theme<p>Also available in the bar at the top right</p></span>
           <Segmented label="Theme" value={theme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} onChange={(v, origin) => { if (v !== theme) revealFrom(origin, toggle); }} />
         </div>
       </div>
@@ -240,10 +234,10 @@ export function SettingsView() {
           </div>
         </>
       )}
-      <Section title="Claude enhanced timing (OpenTelemetry)" note="Opt-in, local loopback only" action={<Toggle label="Claude telemetry" hideLabel checked={settings.data?.telemetry.enabled ?? false} disabled />}>
+      <Section title="Claude enhanced timing (OpenTelemetry)" note="Not available yet" action={<Toggle label="Claude telemetry" hideLabel checked={settings.data?.telemetry.enabled ?? false} disabled />}>
         <p className="g-quiet max-w-[75ch]">
-          Request speed, first-token time and Generation TPS for Claude need Claude Code's own telemetry pointed at this app's local
-          collector. It is {settings.data?.telemetry.enabled ? "on" : "off"}, and this app has not changed your Claude configuration.
+          Claude Code's logs have no request or first-token times, so Request and Generation TPS of your real Claude tasks cannot be
+          shown. A Speed Test measures both for one fixed prompt. This app has not changed your Claude configuration.
         </p>
       </Section>
     </>

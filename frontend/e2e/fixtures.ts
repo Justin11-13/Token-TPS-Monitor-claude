@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type {
-  ActiveSession, Benchmark, BenchmarkGroup, CliLogins, CollectorStatus, Diagnostics, Health, Live, LiveRequest, LiveTurn, Overview,
+  ActiveSession, Benchmark, BenchmarkGroup, CliLogins, CollectorStatus, Diagnostics, Health, IntelligenceBoard, IntelligenceCheck,
+  IntelligenceRow, IntelligenceRun, IntelligenceStatus, Live, LiveRequest, LiveTurn, Overview,
   ProviderId, QuotaItem, RequestRow, Series, SessionDetail, SessionList, SessionSummary, SettingsResponse, SpeedTestRow,
   SpeedTestStatus, TokenAgg, TpsGroup, TurnDetail,
 } from "../src/lib/types";
@@ -271,9 +272,45 @@ export const speedEvents = (() => {
   ];
 })();
 
+const SKILLS = ["Calculation", "Counting", "Logic", "Code tracing", "State tracking", "Planning"];
+const QUESTIONS = SKILLS.flatMap((category, i) => ["one", "two"].map((n) => ({ id: `qa-${i}-${n}`, title: `Synthetic ${category.toLowerCase()} ${n}`, category })));
+
+const noCheck: IntelligenceCheck = {
+  status: "baseline", recent_runs: 1, baseline_runs: 0, runs_needed: 2, p_value: null, recent_score: null, baseline_score: null, alert_score: null,
+  recent_reasoning_tokens: 900, baseline_reasoning_tokens: null, recent_output_tokens: 960, baseline_output_tokens: null, recent_duration_ms: 14_000, baseline_duration_ms: null,
+};
+
+/** One leaderboard row: the first `failed` questions were wrong in the newest run, and all of them were right before it. */
+function ranked(rank: number, provider: ProviderId, model: string, effort: string | null, runs: number, failed: number, check: Partial<IntelligenceCheck>): IntelligenceRow {
+  const graded = runs * 12;
+  const correct = graded - failed;
+  const share = correct / graded;
+  const questions = QUESTIONS.map((q, i) => ({ ...q, recent: { correct: i < failed ? 0 : 1, graded: 1 }, earlier: { correct: runs - 1, graded: runs - 1 } }));
+  return {
+    rank, provider, model, effort, runs, graded, correct, ungraded: 0, score: share, interval: [Math.max(0, share - 0.12), Math.min(1, share + 0.06)],
+    categories: SKILLS.map((category) => {
+      const own = questions.filter((q) => q.category === category);
+      return { category, graded: runs * 2, correct: own.reduce((n, q) => n + q.recent.correct + q.earlier.correct, 0) };
+    }),
+    questions, check: { ...noCheck, ...check },
+    history: Array.from({ length: runs }, (_, i) => ({ run_id: `qa-iq-${rank}-${i}`, started_at: Date.now() / 1000 - (runs - 1 - i) * 90_000, duration_s: 190, client_version: "1.2.3", other_models: [], graded: 12, correct: i === runs - 1 ? 12 - failed : 12 })),
+  };
+}
+
+export function intelligence(provider: string | null): IntelligenceBoard {
+  const compared = { baseline_runs: 4, runs_needed: 0, baseline_score: 1, alert_score: 0.67, baseline_reasoning_tokens: 1800, baseline_output_tokens: 1900, baseline_duration_ms: 21_000 };
+  const rows = [
+    ranked(1, "codex", MODELS.codex[0], "high", 5, 0, { ...compared, status: "no_drop", p_value: 0.94, recent_score: 1, recent_reasoning_tokens: 1780 }),
+    ranked(2, "codex", MODELS.codex[2], "low", 5, 4, { ...compared, status: "possible_drop", p_value: 0.031, recent_score: 0.67 }),
+    ranked(3, "claude", MODELS.claude[0], null, 1, 1, {}),
+    ranked(4, "claude", MODELS.claude[1], "high", 5, 6, { ...compared, status: "likely_drop", p_value: 0.0004, recent_score: 0.5, recent_reasoning_tokens: 700 }),
+  ];
+  return { suite_version: 1, min_baseline_runs: 2, rows: rows.filter((x) => inScope(provider).includes(x.provider)) };
+}
+
 /** Answers every API call of the dashboard with synthetic data. */
 export async function mockApi(page: Page) {
-  const state = { paused: false, values: { ...settings.values }, logins: cliLogins(), polls: 0 };
+  const state = { paused: false, values: { ...settings.values }, logins: cliLogins(), polls: 0, quiz: null as IntelligenceRun | null };
   await page.routeWebSocket("**/api/v1/events", (socket) => { socket.send(JSON.stringify({ type: "hello", revision: 5, instance_id: health.instance_id })); });
   await page.route("**/api/v1/**", (route) => {
     const request = route.request();
@@ -292,6 +329,24 @@ export async function mockApi(page: Page) {
     }
     if (path === "speedtest/runs" && request.method() === "POST") {
       return json({ run_id: "qa-new", provider: request.postDataJSON().provider, model: null, effort: null, trigger: "manual", status: "running", started_at: Date.now() / 1000, finished: false });
+    }
+    if (path === "intelligence/runs") {
+      const { provider: asked, model, effort } = request.postDataJSON();
+      state.quiz = { run_id: "qa-iq-new", provider: asked, model, effort, status: "running", started_at: Date.now() / 1000, answers: [], error_category: null, error_message: null };
+      return json(state.quiz);
+    }
+    if (path === "intelligence/runs/qa-iq-new/cancel") {
+      Object.assign(state.quiz!, { status: "cancelled", error_category: "cancelled" });
+      return json({ cancelled: true });
+    }
+    if (path === "intelligence/status") {
+      // Four more questions are answered at every look; the fifth answer is wrong.
+      if (state.quiz?.status === "running") {
+        const next = QUESTIONS.slice(state.quiz.answers.length, state.quiz.answers.length + 4);
+        state.quiz.answers.push(...next.map((q) => ({ question_id: q.id, outcome: q.id === QUESTIONS[4].id ? "wrong" as const : "correct" as const })));
+        if (!next.length) state.quiz.status = "done";
+      }
+      return json({ running: state.quiz?.status === "running", run: state.quiz, suite_version: 1, questions: QUESTIONS } satisfies IntelligenceStatus);
     }
     if (path.startsWith("cli-login/")) {
       const target = path.slice(10) as ProviderId;
@@ -322,6 +377,7 @@ export async function mockApi(page: Page) {
       case "analytics/models": return json({ items: overview(provider).top_models });
       case "analytics/projects": return json({ items: PROJECTS.map((project) => ({ project, sessions: 5, last_event_at: ago(500) })) });
       case "benchmarks": return json(benchmark(params));
+      case "intelligence": return json(intelligence(provider));
       case "sessions": return json(sessions(params));
       case "sessions/detail": return json(detail(params.get("key") ?? ""));
       case "turns/requests": return json(requests(params.get("turn_key") ?? ""));

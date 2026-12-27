@@ -1,10 +1,9 @@
 import {
-  Moon, Pause, PanelBottom, Play, RotateCw, SlidersHorizontal, Sun,
+  Moon, Pause, Play, RotateCw, SlidersHorizontal, Sun,
 } from "lucide-react";
 import { DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { NavLink, Route, Routes, useLocation, type Location } from "react-router";
-import { NAV } from "@/components/layout";
 import { PROVIDER_META } from "@/components/common";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useBackendStatus } from "@/hooks/useBackendStatus";
@@ -13,9 +12,9 @@ import { useScopeOptions } from "@/hooks/useScopeOptions";
 import { useFilters } from "@/lib/filters";
 import { fmtBytes, fmtRelative } from "@/lib/format";
 import { reducedMotion, revealFrom } from "@/lib/motion";
+import { NAV } from "@/lib/nav";
 import { useTheme } from "@/lib/theme";
 import type { ProviderFilter } from "@/lib/types";
-import { useUiVersion } from "@/lib/ui-version";
 import { startPointerLight } from "./liquid";
 import { AnalyticsView } from "./pages/analytics";
 import { BenchmarkView } from "./pages/benchmark";
@@ -219,7 +218,6 @@ function StatusMenu({ link }: { link: LinkState }) {
 function Bar({ link }: { link: LinkState }) {
   const { filters, setFilter } = useFilters();
   const { theme, toggle } = useTheme();
-  const { setUi } = useUiVersion();
   return (
     <header className="g-bar" aria-label="Application header" data-lit>
       <Pane />
@@ -234,14 +232,6 @@ function Bar({ link }: { link: LinkState }) {
           </button>
         </TooltipTrigger>
         <TooltipContent sideOffset={10}>{theme === "dark" ? "Light theme" : "Dark theme"}</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button type="button" className="g-chrome-button is-icon" aria-label="Switch to the classic interface" data-press onClick={(e) => revealFrom(e.currentTarget, () => setUi("classic"))}>
-            <PanelBottom aria-hidden="true" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={10}>Classic interface</TooltipContent>
       </Tooltip>
     </header>
   );

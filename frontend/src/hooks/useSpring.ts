@@ -30,22 +30,3 @@ export function useSpring(target: number, stiffness = 120, from = target): numbe
   }, [stiffness]);
   return value;
 }
-
-/** Count-up from 0 to ``target`` once it becomes known; ``null`` stays unknown. */
-export function useCountUp(target: number | null, durationMs = 900): number | null {
-  const [value, setValue] = useState(0);
-  useEffect(() => {
-    if (target === null) return;
-    let raf = 0;
-    const start = performance.now();
-    const step = (now: number) => {
-      const p = Math.min(1, (now - start) / durationMs);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setValue(target * eased);
-      if (p < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [target, durationMs]);
-  return target === null ? null : value;
-}

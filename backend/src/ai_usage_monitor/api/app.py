@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 
 from ai_usage_monitor.analytics import benchmark as bench
 from ai_usage_monitor.analytics import exports, live, overview, quota, sessions, usage
+from ai_usage_monitor.analytics import intelligence as intel
 from ai_usage_monitor.analytics.cache import QueryCache
 from ai_usage_monitor.analytics.diagnostics import diagnostics
 from ai_usage_monitor.analytics.timebuckets import Granularity, iso, local_midnight, local_today, zone
@@ -27,6 +28,7 @@ from ai_usage_monitor.api.events import EventHub
 from ai_usage_monitor.repositories.db import SCHEMA_VERSION
 from ai_usage_monitor.repositories.store import current_revision
 from ai_usage_monitor.services.cli_login import LoginError
+from ai_usage_monitor.services.intelligence_suite import SUITE_VERSION
 from ai_usage_monitor.services.lifecycle import Lifecycle
 from ai_usage_monitor.services.runtime import Runtime
 from ai_usage_monitor.services.settings import SettingsError
@@ -336,6 +338,7 @@ def create_app(
                 qualities=qualities or ("Measured",),
                 grouping=grouping,
                 min_samples=min_samples or runtime.settings.get("benchmark_min_samples"),
+                own_dirs=(str(runtime.speedtest.workdir), str(runtime.intelligence.workdir)),
             ),
         )
 
@@ -463,8 +466,8 @@ def create_app(
     def speedtest_runs(limit: Annotated[int, Query(ge=1, le=500)] = 100) -> dict[str, Any]:
         return {"items": runtime.speedtest.history(limit)}
 
-    @app.post("/api/v1/speedtest/runs")
-    async def speedtest_start(request: Request) -> dict[str, Any]:
+    async def test_target(request: Request) -> tuple[str, str | None, str | None]:
+        """Provider, model and effort of a test the user starts."""
         try:
             body = json.loads(await request.body() or b"{}")
         except ValueError as exc:
@@ -482,6 +485,11 @@ def create_app(
             raise HTTPException(422, "invalid model id")
         if effort is not None and (not isinstance(effort, str) or not re.fullmatch(r"[a-z]{1,12}", effort)):
             raise HTTPException(422, "invalid effort")
+        return provider, model, effort
+
+    @app.post("/api/v1/speedtest/runs")
+    async def speedtest_start(request: Request) -> dict[str, Any]:
+        provider, model, effort = await test_target(request)
         try:
             run = runtime.speedtest.start(provider, model, effort)
         except SpeedTestError as exc:
@@ -516,6 +524,38 @@ def create_app(
                     yield b": keep-alive\n\n"
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+    # -- intelligence test ------------------------------------------------------------------
+    @app.get("/api/v1/intelligence")
+    def get_intelligence(
+        provider: Provider = "all", model: str | None = None, start: str | None = None, end: str | None = None
+    ) -> dict[str, Any]:
+        first, last = epoch_range(start, end)
+        runs = runtime.intelligence.completed(None if provider == "all" else provider, model or None)
+        return {
+            "suite_version": SUITE_VERSION,
+            "min_baseline_runs": intel.MIN_BASELINE_RUNS,
+            "rows": intel.leaderboard(runs, runtime.intelligence.questions, first, last),
+        }
+
+    @app.get("/api/v1/intelligence/status")
+    def intelligence_status() -> dict[str, Any]:
+        return runtime.intelligence.status()
+
+    @app.post("/api/v1/intelligence/runs")
+    async def intelligence_start(request: Request) -> dict[str, Any]:
+        provider, model, effort = await test_target(request)
+        try:
+            run = runtime.intelligence.start(provider, model, effort)
+        except SpeedTestError as exc:
+            raise HTTPException(409 if exc.category == "busy" else 422, exc.message) from exc
+        return run.summary()
+
+    @app.post("/api/v1/intelligence/runs/{run_id}/cancel")
+    def intelligence_cancel(run_id: str) -> dict[str, Any]:
+        if not run_id_pattern.fullmatch(run_id):
+            raise HTTPException(404)
+        return {"cancelled": runtime.intelligence.cancel(run_id)}
 
     # -- CLI sign-in ------------------------------------------------------------------------
     @app.get("/api/v1/cli-login")

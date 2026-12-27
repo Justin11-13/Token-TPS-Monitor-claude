@@ -1,24 +1,31 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { BookOpen, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Link, useLocation } from "react-router";
 import {
   CartesianGrid, ResponsiveContainer, Scatter, ScatterChart, Symbols, Tooltip as ChartTooltip, useXAxisScale, useYAxisScale,
   XAxis, YAxis, ZAxis,
 } from "recharts";
-import { EffortGlyph } from "@/components/model-comparison";
 import { PROVIDER_META } from "@/components/common";
 import { PointHoverTarget } from "@/components/point-hover-target";
 import { localDate, useTimezone } from "@/hooks/useTimezone";
 import { api } from "@/lib/api";
-import { excludedReasons, groupsByMethod, METHOD_TITLES, METRICS, RANGES } from "@/lib/benchmark-view";
+import { chartGroups, excludedReasons, groupsByMethod, METHOD_TITLES, METRICS, RANGES } from "@/lib/benchmark-view";
 import { useFilters } from "@/lib/filters";
 import { fmtDuration, fmtInt, fmtMs, fmtPct, fmtTokens, fmtTps, reasonLabel } from "@/lib/format";
 import { comparisonSeries, METRIC_LABEL, MIN_OPTIONS, symbolFor, type ModelSeries, type Point } from "@/lib/model-series";
 import type { Benchmark, BenchmarkGroup, ProviderId, Quality } from "@/lib/types";
 import { useFlip } from "../motion";
 import {
-  Button, Collapse, Dot, Empty, Fact, Loading, ModelId, PageHead, Picker, Problem, Roll, Section, Segmented, Trust,
+  Button, buttonClass, Collapse, Dot, Empty, Fact, Loading, ModelId, PageHead, Picker, Problem, Roll, Section, Segmented, Trust,
 } from "../ui";
+import { INTELLIGENCE_GUIDE, IntelligenceView } from "./intelligence";
+
+const INTELLIGENCE = "intelligence";
+const METRIC_OPTIONS = [
+  ...METRICS.map((m) => ({ value: m.value as string, label: m.short, name: m.label as string, hint: m.hint as string })),
+  { value: INTELLIGENCE, label: "Intelligence", name: "Intelligence Test", hint: "Share of correct answers to a fixed set of questions, checked for a drop over time" },
+];
 
 const GROUPINGS = [
   { value: "model", label: "Model" },
@@ -35,6 +42,16 @@ function bestQuality(q: Partial<Record<Quality, number>>): Quality {
 }
 
 /* ---------- Comparison chart ---------- */
+
+function EffortGlyph({ effort }: { effort: string }) {
+  const { type, hollow } = symbolFor(effort);
+  const color = "var(--muted-foreground)";
+  return (
+    <svg width={14} height={14} viewBox="0 0 14 14" className="shrink-0" aria-hidden="true">
+      <Symbols cx={7} cy={7} type={type} size={60} fill={hollow ? "none" : color} stroke={color} strokeWidth={hollow ? 1.5 : 0} />
+    </svg>
+  );
+}
 
 type PlotPoint = Point & { model: string; provider: ProviderId; estimated: boolean };
 
@@ -316,6 +333,24 @@ function MethodSection({ method, groups, minSamples }: { method: string; groups:
   );
 }
 
+/* ---------- What a provider's logs cannot show ---------- */
+
+/** Says why a provider is not in the list, and where it can be compared instead. */
+function NotListed({ provider, metric, note, onEndToEnd }: { provider: ProviderId; metric: string; note: string; onEndToEnd: () => void }) {
+  const { search } = useLocation();
+  const { label } = PROVIDER_META[provider];
+  const name = METRICS.find((m) => m.value === metric)?.label ?? metric;
+  return (
+    <Section title={<span className="g-inline"><Dot provider={provider} />{label} has no {name} here</span>} note={`${note[0].toUpperCase()}${note.slice(1)}.`}>
+      <p>{label}'s own logs only record when a whole task ends, so its tasks can be compared by End-to-End TPS. A Speed Test times the stream itself and adds {label} to this list too.</p>
+      <div className="g-actions">
+        <Button variant="ink" onClick={onEndToEnd}>Show End-to-End</Button>
+        <Link to={{ pathname: "/speedtest", search }} className={buttonClass()} data-press data-lit>Open Speed Test</Link>
+      </div>
+    </Section>
+  );
+}
+
 /* ---------- Page ---------- */
 
 const GUIDE: { title: string; text: string }[] = [
@@ -353,24 +388,35 @@ export function BenchmarkView() {
   const { filters } = useFilters();
   const tz = useTimezone();
   const [range, setRange] = useState("1");
-  const [metric, setMetric] = useState<string>("generation");
+  const [chosen, setMetric] = useState<string | null>(null);
+  // Claude's logs have no first-token time, so Generation would open on an empty list.
+  const metric = chosen ?? (filters.provider === "claude" ? "end_to_end" : "generation");
+  const intelligence = metric === INTELLIGENCE;
   const [grouping, setGrouping] = useState("model_effort_speed");
   const [qualities, setQualities] = useState<Quality[]>(["Measured", "Estimated"]);
   const [guide, setGuide] = useState(false);
   const guideId = useId();
   const { days } = RANGES[Number(range)];
+  const start = days === null ? undefined : localDate(tz, -days);
+  const end = days === null ? undefined : localDate(tz);
   const params = {
     ...filters,
-    start: days === null ? undefined : localDate(tz, -days),
-    end: days === null ? undefined : localDate(tz),
+    start,
+    end,
     grouping,
     metric,
     quality: qualities.join(","),
   };
-  const q = useQuery({ queryKey: ["benchmarks", params], queryFn: () => api.benchmarks(params), placeholderData: keepPreviousData });
+  const q = useQuery({ queryKey: ["benchmarks", params], queryFn: () => api.benchmarks(params), placeholderData: keepPreviousData, enabled: !intelligence });
   const comparisonParams = { ...params, grouping: "model_effort" };
-  const comparison = useQuery({ queryKey: ["benchmarks", comparisonParams], queryFn: () => api.benchmarks(comparisonParams), placeholderData: keepPreviousData });
+  const comparison = useQuery({ queryKey: ["benchmarks", comparisonParams], queryFn: () => api.benchmarks(comparisonParams), placeholderData: keepPreviousData, enabled: !intelligence });
+  const drawn = useMemo(() => chartGroups(comparison.data?.groups ?? []), [comparison.data]);
   const sections = useMemo(() => groupsByMethod(q.data?.groups ?? []), [q.data]);
+  const notListed = q.data && !q.isPlaceholderData && !filters.project && !filters.model
+    ? (Object.keys(PROVIDER_META) as ProviderId[]).filter((p) => (filters.provider === "all" || filters.provider === p)
+        && q.data.availability[p]?.[metric]?.quality === "Unavailable" && !q.data.groups.some((g) => g.provider === p && g.samples > 0))
+    : [];
+  const guideItems = intelligence ? INTELLIGENCE_GUIDE : GUIDE;
   const toggleQuality = (x: Quality) =>
     setQualities((cur) => (cur.includes(x) ? (cur.length > 1 ? cur.filter((c) => c !== x) : cur) : [...cur, x]));
 
@@ -381,35 +427,40 @@ export function BenchmarkView() {
           title="Model Benchmark"
           actions={<Button aria-expanded={guide} aria-controls={guideId} onClick={() => setGuide((g) => !g)}><BookOpen aria-hidden="true" />How to read</Button>}
         >
-          Observed speed of real tasks. Methods are never pooled.
+          {intelligence ? "A fixed test for each model, repeated over time to notice a drop." : "Observed speed of real tasks. Methods are never pooled."}
         </PageHead>
         <Collapse open={guide} id={guideId}>
-          <dl className="g-guide">{GUIDE.map((g) => <div key={g.title}><dt>{g.title}</dt><dd>{g.text}</dd></div>)}</dl>
+          <dl className="g-guide">{guideItems.map((g) => <div key={g.title}><dt>{g.title}</dt><dd>{g.text}</dd></div>)}</dl>
         </Collapse>
       </div>
 
       <div className="g-deck" role="group" aria-label="Benchmark filters">
-        <Segmented label="Speed metric" value={metric} onChange={setMetric} options={METRICS.map((m) => ({ value: m.value, label: m.short, name: m.label, hint: m.hint }))} />
+        <Segmented label="Metric" value={metric} onChange={setMetric} options={METRIC_OPTIONS} />
         <Segmented label="Time range" value={range} onChange={setRange} options={RANGES.map((x, i) => ({ value: String(i), label: x.label }))} />
-        <Segmented label="Group by" value={grouping} onChange={setGrouping} options={GROUPINGS} />
-        <div className="g-checks" role="group" aria-label="Data quality">
-          {QUALITIES.map((x) => (
-            <button key={x} type="button" aria-pressed={qualities.includes(x)} onClick={() => toggleQuality(x)} data-press data-lit><Trust quality={x} /></button>
-          ))}
-        </div>
+        {!intelligence && (
+          <>
+            <Segmented label="Group by" value={grouping} onChange={setGrouping} options={GROUPINGS} />
+            <div className="g-checks" role="group" aria-label="Data quality">
+              {QUALITIES.map((x) => (
+                <button key={x} type="button" aria-pressed={qualities.includes(x)} onClick={() => toggleQuality(x)} data-press data-lit><Trust quality={x} /></button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
-      {comparison.data && <Comparison groups={comparison.data.groups} metric={comparison.data.metric} stale={comparison.isPlaceholderData} />}
+      {intelligence && <IntelligenceView filters={filters} start={start} end={end} />}
+      {!intelligence && comparison.data && drawn.some((g) => g.samples > 0) && <Comparison groups={drawn} metric={comparison.data.metric} stale={comparison.isPlaceholderData} />}
       {q.isLoading && <Loading />}
-      {q.isError && <Problem error={q.error} />}
-      {q.data && (
+      {!intelligence && q.isError && <Problem error={q.error} />}
+      {!intelligence && q.data && (
         <>
-          {sections.length === 0 && (
+          {notListed.map((p) => (
+            <NotListed key={p} provider={p} metric={metric} note={q.data.availability[p][metric].note} onEndToEnd={() => setMetric("end_to_end")} />
+          ))}
+          {sections.length === 0 && notListed.length === 0 && (
             <Section>
-              <Empty title="No samples for this metric in this range">
-                Try a longer range, include more quality levels, or switch metric. Claude request-level metrics need the optional
-                local telemetry or a Speed Test run.
-              </Empty>
+              <Empty title="No samples for this metric in this range">Try a longer range, include more quality levels, or switch metric.</Empty>
             </Section>
           )}
           {sections.map(([method, groups]) => <MethodSection key={method} method={method} groups={groups} minSamples={q.data.min_samples} />)}

@@ -20,6 +20,14 @@ export const METHOD_TITLES: Record<string, { title: string; desc: string }> = {
     title: "Codex · per response",
     desc: "Millisecond item stream timestamps of each model response (reasoning + message + tool arguments)",
   },
+  "codex.speedtest": {
+    title: "Codex · Speed Test",
+    desc: "One fixed prompt, timed while it streams on this PC — not real tasks",
+  },
+  "claude.speedtest": {
+    title: "Claude · Speed Test",
+    desc: "One fixed prompt, timed while it streams on this PC — not real tasks",
+  },
   "claude.otel.api_request": {
     title: "Claude · per request (OpenTelemetry)",
     desc: "api_request.duration_ms reported by Claude Code",
@@ -35,6 +43,14 @@ export const METRICS = [
   { value: "request", label: "Request TPS", short: "Request", hint: "Output ÷ whole request time incl. waiting for the first token" },
   { value: "end_to_end", label: "End-to-End TPS", short: "End-to-End", hint: "Output ÷ whole task time incl. tools and approvals" },
 ] as const;
+
+const isSpeedTest = (g: BenchmarkGroup) => g.method.endsWith(".speedtest");
+
+/** The chart draws one line per model, so Speed Tests only stand in for a provider without real-task samples. */
+export function chartGroups(groups: BenchmarkGroup[]): BenchmarkGroup[] {
+  const real = new Set(groups.filter((g) => g.samples > 0 && !isSpeedTest(g)).map((g) => g.provider));
+  return groups.filter((g) => !isSpeedTest(g) || !real.has(g.provider));
+}
 
 /** One section per provider + measuring method; methods are never pooled. */
 export function groupsByMethod(groups: BenchmarkGroup[]): [string, BenchmarkGroup[]][] {

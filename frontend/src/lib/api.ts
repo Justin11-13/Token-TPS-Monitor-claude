@@ -2,6 +2,9 @@ import type {
   Benchmark,
   Diagnostics,
   Health,
+  IntelligenceBoard,
+  IntelligenceRun,
+  IntelligenceStatus,
   Live,
   ModelUsage,
   Overview,
@@ -125,6 +128,12 @@ export const api = {
   startSpeedtest: (p: { provider: string; model?: string | null; effort?: string | null }) =>
     send<SpeedRunSummary>("POST", "speedtest/runs", p),
   cancelSpeedtest: (runId: string) => send<{ cancelled: boolean }>("POST", `speedtest/runs/${runId}/cancel`),
+  intelligence: (p: FilterParams & { start?: string; end?: string }) =>
+    get<IntelligenceBoard>("intelligence", { provider: p.provider, model: p.model, start: p.start, end: p.end }),
+  intelligenceStatus: () => get<IntelligenceStatus>("intelligence/status"),
+  startIntelligence: (p: { provider: string; model?: string | null; effort?: string | null }) =>
+    send<IntelligenceRun>("POST", "intelligence/runs", p),
+  cancelIntelligence: (runId: string) => send<{ cancelled: boolean }>("POST", `intelligence/runs/${runId}/cancel`),
   cliLogin: (refresh = false) => get<CliLogins>("cli-login", { refresh: refresh || null }),
   openCliLogin: (provider: ProviderId) => send<{ provider: ProviderId; window_open: boolean }>("POST", `cli-login/${provider}`),
   restartBackend: () => send<{ action: string; instance_id: string }>("POST", "system/restart"),

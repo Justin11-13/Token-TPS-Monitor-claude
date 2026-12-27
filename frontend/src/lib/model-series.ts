@@ -1,12 +1,6 @@
 import type { SymbolsProps } from "recharts";
 import type { BenchmarkGroup, ProviderId, Quality } from "@/lib/types";
 
-// Distinct mid-lightness colours that read on both dark and light themes.
-const PALETTE = [
-  "#60a5fa", "#f59e0b", "#34d399", "#c084fc", "#f472b6", "#22d3ee", "#a3a83a",
-  "#fb7185", "#818cf8", "#2dd4bf", "#e879f9", "#f97316", "#94a3b8", "#facc15",
-];
-
 type SymbolType = NonNullable<SymbolsProps["type"]>;
 const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "Unknown"];
 const EFFORT_SYMBOL: Record<string, { type: SymbolType; hollow?: boolean }> = {
@@ -42,7 +36,6 @@ export interface ModelSeries {
   key: string;
   provider: ProviderId;
   model: string;
-  color: string;
   estimated: boolean;
   efforts: string[];
   points: Point[];
@@ -62,9 +55,9 @@ export function comparisonSeries(groups: BenchmarkGroup[], minSamples: number) {
   const models = Array.from(
     new Set(groups.filter((g) => g.model && !g.model_mixed).map((g) => `${g.provider}|${g.model}`)),
   ).sort((a, b) => a.split("|")[1].localeCompare(b.split("|")[1]));
-  models.forEach((key, i) => {
+  models.forEach((key) => {
     const [provider, model] = key.split("|");
-    byModel.set(key, { key, provider: provider as ProviderId, model, color: PALETTE[i % PALETTE.length], estimated: true, efforts: [], points: [] });
+    byModel.set(key, { key, provider: provider as ProviderId, model, estimated: true, efforts: [], points: [] });
   });
   const efforts = new Set<string>();
   for (const g of groups) {

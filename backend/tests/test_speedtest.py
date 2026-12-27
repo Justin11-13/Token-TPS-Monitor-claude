@@ -152,6 +152,17 @@ def test_daily_schedule_is_opt_in_and_once_per_day(tmp_path: Path) -> None:
     assert svc.history()[0]["trigger"] == "scheduled"
 
 
+def test_schedule_waits_for_the_intelligence_test(tmp_path: Path) -> None:
+    settings = {"display_timezone": "UTC", "speedtest_daily_enabled": True, "speedtest_daily_codex": True}
+    svc = _service(tmp_path, settings=settings)
+    other = {"running": True}
+    svc.other_test_running = lambda: other["running"]
+    nine = datetime(2026, 10, 12, 9, 5, tzinfo=UTC).timestamp()
+    assert svc.tick(nine) == []
+    other["running"] = False
+    assert svc.tick(nine + 60) == ["codex"]  # postponed, not skipped
+
+
 def test_codex_prefers_npm_and_falls_back_to_desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ai_usage_monitor.services.speedtest import discover_cli
 

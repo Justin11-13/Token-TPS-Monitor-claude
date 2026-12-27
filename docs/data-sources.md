@@ -48,7 +48,7 @@ Codex Desktop 会把已关闭的会话就地替换为 zstd 压缩的 `rollout-*.
 | `isSidechain`、`agentId` | Subagent 请求，单独成为子会话，不加到父会话 |
 | `promptId` | 用户 prompt 与该 turn 内所有 tool result 共享，作为 turn 键 |
 
-已验证：恢复/复制的会话会在另一文件重复已有消息（22 个 `message.id` 跨文件出现），按 `message.id` 去重；输出 ≤ 2 的最终消息存在且有效，不能据此判为占位。JSONL 中没有请求级耗时或 TTFT：End-to-End TPS 用 prompt 行到 `end_turn` 行的时间戳估算（Estimated，含工具与审批等待）；Request / Generation TPS 需要另行启用的本地 OpenTelemetry。
+已验证：恢复/复制的会话会在另一文件重复已有消息（22 个 `message.id` 跨文件出现），按 `message.id` 去重；输出 ≤ 2 的最终消息存在且有效，不能据此判为占位。JSONL 中没有请求级耗时或 TTFT：End-to-End TPS 用 prompt 行到 `end_turn` 行的时间戳估算（Estimated，含工具与审批等待）；Request / Generation TPS 无法从 JSONL 得到，只能来自 Speed Test；本地 OpenTelemetry 采集尚未实现。
 
 ## 主动测速（Speed Test）
 
@@ -57,6 +57,19 @@ Codex Desktop 会把已关闭的会话就地替换为 zstd 压缩的 `rollout-*.
 - Codex：启动一个独立的 `codex app-server`（stdio JSON-RPC，不连接 Codex Desktop 的实例），`initialize` → `thread/start`（只读沙箱、`approvalPolicy: never`）→ `turn/start`，读取 `item/agentMessage/delta`、`item/reasoning/*Delta`、`thread/tokenUsage/updated`、`turn/completed`。优先使用 Codex Desktop 自带的 CLI（`%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`）；旧版独立 CLI 可能不被服务端接受新模型。`codex exec --json` 只在结束时输出整条消息，不能用于实时测速。
 - Claude：`claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --strict-mcp-config`，读取 `stream_event` 的 `content_block_delta`（`text_delta` / `thinking_delta`）与 `result.usage`。Claude Desktop 自带的 CLI 单独运行时没有登录凭据，需要用户自己登录一次（Settings → CLI setup、`scripts\login.bat` 或在终端运行 `claude auth login`）；登录过期且无法刷新时（`Failed to authenticate`）同样归类为 `claude_not_logged_in`，重新登录即可；`--bare` 只接受 API Key，不使用。
 - 指标（同一时钟、同一次 attempt）：TTFT = 首个流式输出 − 请求发出；Streaming TPS = 回答 Token（输出 − 推理）÷ 回答首末增量间隔（Measured）；Generation TPS = 全部输出 ÷ 首末增量间隔（Estimated，推理可能先于首个可见增量完成）；End-to-End TPS = 输出 ÷ 请求到完成。流式中的实时读数是字符数 ÷ 4 的显示估计，结束后以 Provider 报告的 Token 数为准。
+
+- 完成的测试也进入 Model Benchmark，作为单独的方法 `codex.speedtest` / `claude.speedtest`：Generation 使用 Generation TPS，Request 使用 End-to-End TPS（一次请求即整个任务）。它们是固定提示词，不与真实任务合并，也不进入 End-to-End 指标；CLI 为测试写下的会话按工作目录从真实任务排名中排除。
+
+## 智能测试（Intelligence Test）
+
+只在用户点击时运行。固定题库在 `services/intelligence_suite.py`（`SUITE_VERSION`），每题一次独立请求，通过与 Speed Test 相同的 CLI 驱动发出。题目或答案改变时必须提高 `SUITE_VERSION`；不同版本的结果不合并。
+
+- 隔离：Codex 使用 ephemeral thread，关闭 web search、项目说明、shell、插件、MCP 等功能（`CODEX_ISOLATION`）；Claude 使用 `--safe-mode`、`--tools ""` 与 `--strict-mcp-config`，提示词经 stdin 传入。部分 Codex 模型保留一个无法关闭的内置代码工具：同一 turn 出现工具 item，或 `thread/tokenUsage/updated` 的 `last` 与 `total` 不同（说明发生了多次模型请求），该题记为 `tool_used`。
+- 判分：读取最后一行 `ANSWER:`，规范化后与预期值比较，得到 `correct` / `wrong` / `no_answer`；`error`（超时、服务错误）与 `tool_used` 不计分。正确率 = 正确 ÷ 已计分，区间为 95% Wilson 区间。
+- 模型归属：按请求的模型与 Effort 分组。请求别名（如 `opus`）或默认模型时记录实际响应的模型；请求的具体模型被换成另一个时仍归入请求的模型，并在详情中说明。
+- 降智检查：最近一次测试前 24 小时内的测试为“最近”，其余为基线；若基线因此少于 2 次，则只把最新一次作为“最近”。每题的通过率由基线按 Jeffreys 先验 Beta(1/2, 1/2) 估计，最近答对题数的分布为各题 beta-binomial 之和，`p_value` 是在没有变化的前提下得到同样低或更低成绩的概率。p < 0.01 为 `likely_drop`，p < 0.05 为 `possible_drop`。基线少于 2 次时为 `baseline`，不下结论。
+- 推理 Token 与耗时只作为线索并列显示，不参与判断。
+- 存储：数据目录下独立的 `intelligence.sqlite3`，因为这些结果不能像用量数据库那样从日志重建。只保存结果、模型、Effort、CLI 版本、耗时与 Token 数，不保存回答内容。被停止或中断的测试会记录但不计分。
 
 ## 未覆盖
 

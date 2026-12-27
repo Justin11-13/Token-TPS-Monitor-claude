@@ -17,6 +17,7 @@ from ai_usage_monitor.collectors.jsonl_reader import is_source_file
 from ai_usage_monitor.config import AppConfig
 from ai_usage_monitor.repositories.db import connect, initialise
 from ai_usage_monitor.services.cli_login import CliLoginService
+from ai_usage_monitor.services.intelligence import IntelligenceService
 from ai_usage_monitor.services.settings import SettingsStore
 from ai_usage_monitor.services.speedtest import SpeedTestService
 
@@ -35,7 +36,11 @@ class Runtime:
         initialise(self._writer)
         self.settings = SettingsStore(cfg.db_path, cfg.display_timezone)
         self.collector = FileCollector(self._writer, cfg.roots, on_commit=self._on_commit)
-        self.speedtest = SpeedTestService(cfg.db_path, cfg.data_dir, self.settings.all)
+        # The two tests never run at the same time: they would share the provider's limits and slow each other.
+        self.speedtest = SpeedTestService(
+            cfg.db_path, cfg.data_dir, self.settings.all, other_test_running=lambda: self.intelligence.running
+        )
+        self.intelligence = IntelligenceService(cfg.data_dir, other_test_running=lambda: self.speedtest.running)
         self.cli_login = CliLoginService()
         self._listeners: list[Callable[[int], None]] = []
         self._queue: queue.Queue[str] = queue.Queue()
@@ -57,6 +62,7 @@ class Runtime:
 
     def stop(self, timeout: float = 15.0) -> None:
         self.speedtest.stop()
+        self.intelligence.stop()
         self.collector.stop_requested.set()
         self._stop.set()
         self._queue.put("")

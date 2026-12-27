@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -270,6 +271,15 @@ class Run:
     proc: subprocess.Popen[bytes] | None = None
     result: dict[str, Any] | None = None
     finished: bool = False
+    # The Intelligence Test sends its own prompts through the same drivers.
+    prompt: str = PROMPT
+    timeout_s: int = RUN_TIMEOUT_S
+    isolated: bool = False  # leave out the user's own instructions, plugins and every tool
+    # Filled in by the driver. The answer only lives in memory, never in the database.
+    answer: str = ""
+    served_model: str | None = None  # the model the provider says it used
+    used_tools: bool = False
+    client_version: str | None = None
 
     def emit(self, event: dict[str, Any]) -> None:
         with self.cond:
@@ -336,6 +346,7 @@ class _Progress:
         self.meter.delta(kind, text)
         if kind == "answer":
             self.pending += text
+            self.run.answer += text
         if self.run.status != "streaming":
             self.run.phase("streaming", self.meter)
         self.flush(force=False)
@@ -347,6 +358,47 @@ class _Progress:
         self.last = t
         self.run.emit({"type": "progress", **self.meter.live(), "text": self.pending})
         self.pending = ""
+
+
+# Everything of Codex that can be switched off and could do the work for the model or change its instructions.
+# Some models keep a code tool of their own that has no switch: ``run_codex`` notices when it was used.
+CODEX_ISOLATION: dict[str, Any] = {
+    "web_search": "disabled",
+    "project_doc_max_bytes": 0,
+    **{
+        f"features.{name}": False
+        for name in (
+            "shell_tool",
+            "unified_exec",
+            "apps",
+            "plugins",
+            "hooks",
+            "browser_use",
+            "computer_use",
+            "multi_agent",
+            "image_generation",
+            "view_image",
+            "sleep_tool",
+            "goals",
+            "tool_suggest",
+        )
+    },
+}
+CODEX_TOOL_ITEMS = frozenset(
+    {
+        "commandExecution",
+        "fileChange",
+        "mcpToolCall",
+        "dynamicToolCall",
+        "collabAgentToolCall",
+        "subAgentActivity",
+        "webSearch",
+        "imageView",
+        "imageGeneration",
+    }
+)
+# Only the options that keep the user's CLAUDE.md, hooks, plugins and skills away; the sign-in stays.
+CLAUDE_ISOLATION = ("--safe-mode",)
 
 
 def run_codex(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> dict[str, int | None]:
@@ -374,22 +426,28 @@ def run_codex(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> di
                 return result
             _decline_server_request(msg, send)
 
-    deadline = time.monotonic() + RUN_TIMEOUT_S
+    deadline = time.monotonic() + run.timeout_s
     send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "ai-usage-monitor", "version": "0.1.0"}}})
-    wait_response(1, deadline)
+    client = re.search(r"/(\d+(?:\.\d+)+)", str(wait_response(1, deadline).get("userAgent", "")))
+    run.client_version = client.group(1) if client else None
     send({"method": "initialized"})
     thread_params: dict[str, Any] = {"cwd": str(workdir), "sandbox": "read-only", "approvalPolicy": "never"}
     if run.model:
         thread_params["model"] = run.model
+    if run.isolated:
+        thread_params["config"] = CODEX_ISOLATION
     send({"id": 2, "method": "thread/start", "params": thread_params})
     started = wait_response(2, deadline)
     thread_id = (started.get("thread") or {}).get("id")
     run.model = run.model or started.get("model")
+    run.served_model = started.get("model") or run.model
+    if run.isolated:
+        run.effort = run.effort or started.get("reasoningEffort")
     if not thread_id:
         raise SpeedTestError("codex_protocol", "thread/start returned no thread id")
     turn: dict[str, Any] = {
         "threadId": thread_id,
-        "input": [{"type": "text", "text": PROMPT, "text_elements": []}],
+        "input": [{"type": "text", "text": run.prompt, "text_elements": []}],
     }
     if run.effort:
         turn["effort"] = run.effort
@@ -406,8 +464,21 @@ def run_codex(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> di
             progress.add("answer", str(params.get("delta", "")))
         elif method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
             progress.add("reasoning", str(params.get("delta", "")))
+        elif method == "item/started":
+            item_type = (params.get("item") or {}).get("type")
+            if item_type in CODEX_TOOL_ITEMS:
+                run.used_tools = True
+            elif item_type == "agentMessage" and run.answer:
+                run.answer += "\n"
+        elif method == "model/rerouted":
+            run.served_model = params.get("toModel") or run.served_model
         elif method == "thread/tokenUsage/updated":
-            total = (params.get("tokenUsage") or {}).get("total") or {}
+            token_usage = params.get("tokenUsage") or {}
+            total = token_usage.get("total") or {}
+            if run.isolated and token_usage.get("last", total) != total:
+                # More than one model request in the turn: a tool ran in between, whether or not Codex
+                # reported it as an item.
+                run.used_tools = True
             usage = {
                 "input_tokens": _int(total.get("inputTokens")),
                 "cached_input_tokens": _int(total.get("cachedInputTokens")),
@@ -430,6 +501,7 @@ def run_codex(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> di
             if params.get("willRetry"):
                 # Codex retries the stream itself; measure only the attempt that completes.
                 meter.retry()
+                run.answer = ""
                 run.emit({"type": "retry", "attempt": meter.retries + 1, "message": text})
                 run.phase("waiting", meter, model=run.model)
                 continue
@@ -445,10 +517,11 @@ def _decline_server_request(msg: dict[str, Any], send: Callable[[dict[str, Any]]
 
 
 def run_claude(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> dict[str, int | None]:
+    # An isolated prompt has several lines, which a .cmd shim would cut off: it goes through stdin.
     cmd = [
         *cli,
         "-p",
-        PROMPT,
+        *(CLAUDE_ISOLATION if run.isolated else (run.prompt,)),
         "--output-format",
         "stream-json",
         "--verbose",
@@ -461,11 +534,15 @@ def run_claude(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> d
         cmd += ["--model", run.model]
     if run.effort:
         cmd += ["--effort", run.effort]
-    proc = _spawn(cmd, workdir, stdin=False)
+    proc = _spawn(cmd, workdir, stdin=run.isolated)
     run.proc = proc
+    if proc.stdin is not None:
+        with contextlib.suppress(OSError):  # the CLI may already have exited with an error
+            proc.stdin.write(run.prompt.encode())
+            proc.stdin.close()
     q: queue.Queue[dict[str, Any] | None] = queue.Queue()
     threading.Thread(target=_lines, args=(proc, q), daemon=True).start()
-    deadline = time.monotonic() + RUN_TIMEOUT_S
+    deadline = time.monotonic() + run.timeout_s
     progress = _Progress(run, meter)
     usage: dict[str, int | None] = {}
     while True:
@@ -474,6 +551,7 @@ def run_claude(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> d
         if kind == "system":
             if msg.get("subtype") == "init":
                 run.model = run.model or msg.get("model")
+                run.client_version = msg.get("claude_code_version")
             elif msg.get("subtype") == "status" and msg.get("status") == "requesting" and meter.request_at is None:
                 meter.request_at = meter.now()
                 run.phase("waiting", meter, model=run.model)
@@ -481,7 +559,15 @@ def run_claude(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> d
             event = msg.get("event") or {}
             if meter.request_at is None:
                 meter.request_at = meter.now()
-            if event.get("type") == "content_block_delta":
+            if event.get("type") == "message_start":
+                run.served_model = (event.get("message") or {}).get("model") or run.served_model
+            elif event.get("type") == "content_block_start":
+                block = (event.get("content_block") or {}).get("type")
+                if block == "text" and run.answer:
+                    run.answer += "\n"
+                elif block in ("tool_use", "server_tool_use"):
+                    run.used_tools = True
+            elif event.get("type") == "content_block_delta":
                 delta = event.get("delta") or {}
                 if delta.get("type") == "text_delta":
                     progress.add("answer", str(delta.get("text", "")))
@@ -528,7 +614,7 @@ def _next(q: queue.Queue[dict[str, Any] | None], run: Run, deadline: float) -> d
             raise SpeedTestError("cancelled", "cancelled by user")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise SpeedTestError("timeout", f"no completion within {RUN_TIMEOUT_S}s")
+            raise SpeedTestError("timeout", f"no completion within {run.timeout_s}s")
         try:
             msg = q.get(timeout=min(0.25, remaining))
         except queue.Empty:
@@ -568,8 +654,10 @@ class SpeedTestService:
         discover: Callable[[str], CliInfo] = discover_cli,
         drivers: dict[str, Driver] | None = None,
         login_check: Callable[[tuple[str, ...]], bool | None] = claude_logged_in,
+        other_test_running: Callable[[], bool] = lambda: False,
     ) -> None:
         self.login_check = login_check
+        self.other_test_running = other_test_running
         self._login_cache: tuple[tuple[str, ...], float, bool | None] | None = None
         self.db_path = db_path
         self.workdir = data_dir / "speedtest"
@@ -592,7 +680,7 @@ class SpeedTestService:
                 entry["logged_in"] = self._login_state(info.command, refresh)
                 entry["login_command"] = subprocess.list2cmdline([*info.command, "auth", "login"])
             clis[p] = entry
-        active = self._active.summary() if self._active and not self._active.finished else None
+        active = self._active.summary() if self._active and self.running else None
         return {"clis": clis, "active": active, "prompt": PROMPT}
 
     def _login_state(self, command: tuple[str, ...], refresh: bool) -> bool | None:
@@ -614,6 +702,10 @@ class SpeedTestService:
     def get(self, run_id: str) -> Run | None:
         return self._runs.get(run_id)
 
+    @property
+    def running(self) -> bool:
+        return self._active is not None and not self._active.finished
+
     # run lifecycle
     def start(self, provider: str, model: str | None, effort: str | None, trigger: str = "manual") -> Run:
         if provider not in self.drivers:
@@ -622,8 +714,10 @@ class SpeedTestService:
         if info.command is None:
             raise SpeedTestError("cli_missing", info.note or "CLI not found")
         with self._lock:
-            if self._active is not None and not self._active.finished:
+            if self.running:
                 raise SpeedTestError("busy", "another speed test is running")
+            if self.other_test_running():  # both at once would slow each other down
+                raise SpeedTestError("busy", "an intelligence test is running")
             run = Run(run_id=uuid.uuid4().hex, provider=provider, model=model, effort=effort, trigger=trigger)
             self._runs[run.run_id] = run
             self._active = run
@@ -766,8 +860,8 @@ class SpeedTestService:
                 continue
             if self._last_scheduled(provider) == today:
                 continue
-            if self._active is not None and not self._active.finished:
-                return started
+            if self.running or self.other_test_running():
+                return started  # the next tick tries again
             try:
                 run = self.start(provider, s.get(f"speedtest_{provider}_model") or None, None, trigger="scheduled")
             except SpeedTestError as exc:

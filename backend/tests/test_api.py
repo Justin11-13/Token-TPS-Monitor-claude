@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,7 +14,9 @@ from ai_usage_monitor.api.events import EventHub
 from ai_usage_monitor.collectors.file_collector import FileCollector
 from ai_usage_monitor.config import AppConfig
 from ai_usage_monitor.repositories.db import connect
+from ai_usage_monitor.services.intelligence_suite import QUESTIONS
 from ai_usage_monitor.services.runtime import Runtime
+from ai_usage_monitor.services.speedtest import CliInfo
 
 from .conftest import SECRET, copy_golden, make_roots
 
@@ -87,6 +90,122 @@ def test_benchmark_groups_by_method(client: TestClient) -> None:
     assert sol["excluded"] == {"quality_Partial": 1}
     assert sol["low_sample"] is True
     assert body["availability"]["claude"]["generation"]["quality"] == "Unavailable"
+
+
+def _store_speed_test(client: TestClient, run_id: str, provider: str, status: str = "done", **values: object) -> None:
+    row = {
+        "run_id": run_id,
+        "provider": provider,
+        "model": f"{provider}-model",
+        "trigger": "manual",
+        "started_at": 1000.0,
+        "status": status,
+        **values,
+    }
+    conn = connect(client.app.state.runtime.cfg.db_path)  # type: ignore[attr-defined]
+    conn.execute(
+        f"INSERT INTO speed_tests ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values())
+    )
+    conn.close()
+
+
+def test_speed_tests_fill_the_metrics_claude_logs_cannot(client: TestClient) -> None:
+    timing = {"output_tokens": 600, "ttft_ms": 800, "generation_quality": "Estimated"}
+    slow = {"generation_tps": 60.0, "generation_ms": 10_000, "end_to_end_tps": 50.0, "total_ms": 12_000}
+    fast = {"generation_tps": 100.0, "generation_ms": 6_000, "end_to_end_tps": 75.0, "total_ms": 8_000}
+    _store_speed_test(client, "s1", "claude", **timing, **slow)
+    _store_speed_test(client, "s2", "claude", **timing, **fast)
+    _store_speed_test(client, "s3", "claude", status="error")
+    _store_speed_test(client, "s4", "claude", generation_quality="Unavailable", end_to_end_tps=40.0, total_ms=1000)
+    _store_speed_test(client, "s5", "codex", **timing, **fast)
+
+    def groups(**params: str) -> list[dict]:
+        return client.get("/api/v1/benchmarks", params={"grouping": "model", **params}).json()["groups"]
+
+    (generation,) = groups(metric="generation", provider="claude")
+    assert generation["method"] == "claude.speedtest" and generation["model"] == "claude-model"
+    assert generation["samples"] == 2 and generation["excluded"] == {"unavailable": 1}
+    assert generation["tps"]["median"] == pytest.approx(80.0)
+    assert generation["tps"]["weighted"] == pytest.approx(1200 / 16)
+    assert generation["quality"] == {"Estimated": 2} and generation["ttft_ms"]["median"] == 800
+    (request,) = groups(metric="request", provider="claude")
+    assert request["samples"] == 3 and request["quality"] == {"Measured": 3}
+    # Codex has request-level data of its own; the speed test stays a separate method.
+    codex = {g["method"]: g["samples"] for g in groups(metric="generation", provider="codex")}
+    assert codex.pop("codex.speedtest") == 1 and sum(codex.values()) > 0
+    # End-to-End compares whole tasks: a speed test is none, and it belongs to no project either.
+    assert not [g for g in groups(metric="end_to_end") if "speedtest" in g["method"]]
+    assert groups(metric="generation", provider="claude", project="beta") == []
+    assert groups(metric="generation", provider="claude", model="other") == []
+    assert groups(metric="generation", provider="claude", start="2026-10-01") == []
+
+
+@pytest.mark.parametrize("prefix", ["", "\\\\?\\"])
+def test_own_tests_are_not_real_tasks(client: TestClient, prefix: str) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    conn = connect(runtime.cfg.db_path)
+    before = client.get("/api/v1/benchmarks", params={"grouping": "model"}).json()["groups"]
+    path = prefix + str(runtime.intelligence.workdir).upper()
+    conn.execute(
+        "UPDATE sessions SET project_path = ? WHERE session_key IN"
+        " (SELECT session_key FROM tps_measurements WHERE model = 'gpt-test-sol')",
+        (path,),
+    )
+    conn.close()
+    after = client.get("/api/v1/benchmarks", params={"grouping": "model", "min_samples": 1}).json()["groups"]
+    assert "gpt-test-sol" in {g["model"] for g in before}
+    assert "gpt-test-sol" not in {g["model"] for g in after} and after
+
+
+def test_intelligence_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    service = client.app.state.runtime.intelligence  # type: ignore[attr-defined]
+    header = {"x-aium-client": "dashboard"}
+    fake = str(Path(__file__).with_name("fake_cli.py"))
+    monkeypatch.setattr(service, "discover", lambda p: CliInfo(p, (sys.executable, fake, p, "quiz"), "test"))
+    monkeypatch.setattr(service, "questions", QUESTIONS[:2])
+
+    assert client.get("/api/v1/intelligence").json() == {"suite_version": 1, "min_baseline_runs": 2, "rows": []}
+    idle = client.get("/api/v1/intelligence/status").json()
+    assert idle["running"] is False and idle["run"] is None
+    assert idle["questions"][0] == {
+        "id": "modular-power",
+        "title": "Modular power",
+        "category": "Calculation",
+    }
+
+    assert client.post("/api/v1/intelligence/runs", json={"provider": "codex"}).status_code == 403
+    for body in ({"provider": "other"}, {"provider": "codex", "model": "a b"}, {"provider": "codex", "effort": "X1"}):
+        assert client.post("/api/v1/intelligence/runs", json=body, headers=header).status_code == 422
+
+    body = {"provider": "codex", "model": "gpt-x", "effort": "high"}
+    started = client.post("/api/v1/intelligence/runs", json=body, headers=header)
+    assert started.status_code == 200 and started.json()["answers"] == []
+    run = service._run
+    assert run is not None and run.finished.wait(30)
+    done = client.get("/api/v1/intelligence/status").json()["run"]
+    assert done["status"] == "done"
+    assert [a["outcome"] for a in done["answers"]] == ["wrong", "wrong"]  # the fake repeats the question
+    (row,) = client.get("/api/v1/intelligence", params={"provider": "codex"}).json()["rows"]
+    assert (row["model"], row["effort"], row["score"], row["rank"]) == ("gpt-x", "high", 0.0, 1)
+    assert client.get("/api/v1/intelligence", params={"provider": "claude"}).json()["rows"] == []
+    assert client.get("/api/v1/intelligence", params={"end": "2020-01-01"}).json()["rows"] == []
+
+    run_id = started.json()["run_id"]
+    assert client.post(f"/api/v1/intelligence/runs/{run_id}/cancel", headers=header).json() == {"cancelled": False}
+    assert client.post("/api/v1/intelligence/runs/nonsense/cancel", headers=header).status_code == 404
+
+
+def test_the_two_tests_do_not_run_together(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    fake = str(Path(__file__).with_name("fake_cli.py"))
+    for service in (runtime.intelligence, runtime.speedtest):
+        monkeypatch.setattr(service, "discover", lambda p: CliInfo(p, (sys.executable, fake, p, "quiz-hang"), "test"))
+    header = {"x-aium-client": "dashboard"}
+    run = client.post("/api/v1/intelligence/runs", json={"provider": "codex"}, headers=header).json()
+    blocked = client.post("/api/v1/speedtest/runs", json={"provider": "codex"}, headers=header)
+    assert blocked.status_code == 409 and "intelligence test" in blocked.json()["detail"]
+    assert client.post(f"/api/v1/intelligence/runs/{run['run_id']}/cancel", headers=header).json()["cancelled"]
+    assert runtime.intelligence._run.finished.wait(30)
 
 
 def test_generation_excludes_windows_shorter_than_timestamp_jitter(client: TestClient) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,10 +33,18 @@ METRIC_AVAILABILITY = {
     },
     "claude": {
         "end_to_end": ("Estimated", "prompt -> end_turn line timestamps (includes tools and approvals)"),
-        "request": ("Unavailable", "requires the optional local OpenTelemetry collector (off by default)"),
-        "generation": ("Unavailable", "requires OpenTelemetry traces with TTFT (off by default)"),
+        "request": ("Unavailable", "session JSONL has no request timing; only Speed Test runs provide it"),
+        "generation": ("Unavailable", "session JSONL has no first-token timing; only Speed Test runs provide it"),
         "ttft": ("Unavailable", "session JSONL has no first-token timing"),
     },
+}
+
+# Speed Test runs time the stream themselves, so they give request-level samples even where the CLI's own
+# logs have none. One fixed prompt is not the same as real work: they are always a method of their own.
+# metric -> (tokens per second, quality, milliseconds)
+SPEED_TEST_COLUMNS = {
+    "generation": ("generation_tps", "generation_quality", "generation_ms"),
+    "request": ("end_to_end_tps", "iif(end_to_end_tps IS NULL, 'Unavailable', 'Measured')", "total_ms"),
 }
 
 
@@ -63,7 +72,9 @@ def benchmark(
     qualities: tuple[str, ...] = ("Measured", "Estimated"),
     grouping: str = "model_effort_speed",
     min_samples: int = 20,
+    own_dirs: Sequence[str] = (),
 ) -> dict[str, Any]:
+    """``own_dirs``: working directories of this application's tests. Their sessions are not real tasks."""
     if grouping not in GROUPINGS:
         raise ValueError("unknown grouping")
     cols = GROUPINGS[grouping]
@@ -86,11 +97,19 @@ def benchmark(
     if f.project:
         clauses.append("t.session_key IN (SELECT session_key FROM sessions WHERE project_name = ?)")
         params.append(f.project)
+    if own_dirs:
+        path = "lower(replace(replace(project_path, '/', '\\'), '\\\\?\\', ''))"
+        clauses.append(
+            "t.session_key NOT IN (SELECT session_key FROM sessions WHERE project_path IS NOT NULL"
+            f" AND {path} IN ({', '.join('?' * len(own_dirs))}))"
+        )
+        params.extend(d.replace("/", "\\").lower() for d in own_dirs)
     fields = (*cols, "tps", "quality", "reason", "output_tokens", "seconds", "ttft_ms", "request_count")
     rows = conn.execute(
         f"SELECT {', '.join(fields)} FROM tps_measurements t WHERE {' AND '.join(clauses)}",
         params,
-    )
+    ).fetchall()
+    rows += _speed_test_rows(conn, f, start, end, metric)
     groups: dict[tuple[Any, ...], _Group] = {}
     for r in rows:
         gk = tuple(r[c] for c in cols)
@@ -158,6 +177,35 @@ def benchmark(
         },
         "caveat": "Observed real tasks of mixed size and kind; compare only same method and similar tasks.",
     }
+
+
+def _speed_test_rows(
+    conn: sqlite3.Connection, f: Filters, start: float | None, end: float | None, metric: str
+) -> list[sqlite3.Row]:
+    """Completed Speed Tests in the shape of ``tps_measurements`` rows."""
+    if metric not in SPEED_TEST_COLUMNS or f.project:  # a speed test belongs to no project
+        return []
+    tps, quality, ms = SPEED_TEST_COLUMNS[metric]
+    clauses = ["status = 'done'"]
+    params: list[float | str] = []
+    for clause, value in (("started_at >= ?", start), ("started_at < ?", end)):
+        if value is not None:
+            clauses.append(clause)
+            params.append(value)
+    if f.provider in PROVIDERS:
+        clauses.append("provider = ?")
+        params.append(f.provider)
+    if f.model == UNKNOWN_MODEL:
+        clauses.append("model IS NULL")
+    elif f.model:
+        clauses.append("model = ?")
+        params.append(f.model)
+    return conn.execute(
+        "SELECT provider, model, 0 AS model_mixed, provider || '.speedtest' AS method, effort, NULL AS speed,"
+        f" {tps} AS tps, {quality} AS quality, NULL AS reason, output_tokens, {ms} / 1000.0 AS seconds, ttft_ms,"
+        f" 1 AS request_count FROM speed_tests WHERE {' AND '.join(clauses)}",
+        params,
+    ).fetchall()
 
 
 def _rank(group: dict[str, Any]) -> tuple[bool, float]:

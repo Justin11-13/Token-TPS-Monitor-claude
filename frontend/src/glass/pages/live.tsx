@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
-import type { SeriesDef } from "@/components/charts";
+import type { SeriesDef } from "@/lib/series";
 import { PROVIDER_META } from "@/components/common";
 import { api } from "@/lib/api";
 import { useFilters } from "@/lib/filters";

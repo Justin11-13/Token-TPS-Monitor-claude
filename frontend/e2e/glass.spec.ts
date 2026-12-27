@@ -3,9 +3,6 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mockApi, speedStatus } from "./fixtures";
 import type { CliLogin, CliLogins } from "../src/lib/types";
 
-// A new visitor: no stored choice, so the new interface is what opens.
-test.use({ storageState: { cookies: [], origins: [] } });
-
 const pages = [
   ["/", "Overview"],
   ["/live", "Live Monitor"],
@@ -50,14 +47,13 @@ test.beforeEach(async ({ page }) => { await mockApi(page); });
 
 for (const theme of ["light", "dark"] as const) {
   for (const [path, title] of pages) {
-    test(`${theme}: new ${title} fits the window, ends with its content and reports no errors`, async ({ page }) => {
+    test(`${theme}: ${title} fits the window, ends with its content and reports no errors`, async ({ page }) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.addInitScript((value) => window.localStorage.setItem("aium.theme", value), theme);
       await page.goto(path);
       await expect(heading(page, title)).toBeVisible();
-      await expect(ui(page)).toHaveAttribute("data-ui", "glass");
       await expect(ui(page)).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
       await expect(page.locator(".g-loading")).toHaveCount(0);
       await expect(page.getByText("Could not load data:", { exact: false })).toHaveCount(0);
@@ -93,32 +89,6 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
-
-test("both interfaces can be switched from the header, keep the scope and are remembered", async ({ page }) => {
-  await page.goto("/analytics?provider=codex");
-  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
-  await page.getByRole("button", { name: "Switch to the classic interface" }).click();
-  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
-  await expect(page.locator(".g-app")).toHaveCount(0);
-  await expect(heading(page, "Token Analytics")).toBeVisible();
-  await expect(page).toHaveURL(/\/analytics\?provider=codex$/);
-  await page.reload();
-  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
-  await page.getByRole("button", { name: "Switch to the new interface" }).click();
-  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
-  await expect(page.getByRole("button", { name: "Codex", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.reload();
-  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
-});
-
-test("both interfaces can be switched from Settings", async ({ page }) => {
-  await page.goto("/settings");
-  await page.getByRole("group", { name: "Interface" }).getByRole("button", { name: "Classic" }).click();
-  await expect(ui(page)).toHaveAttribute("data-ui", "classic");
-  await page.getByRole("button", { name: "Use new interface" }).click();
-  await expect(ui(page)).toHaveAttribute("data-ui", "glass");
-});
 
 test("glass really refracts: each pane uses a lens built for its own size", async ({ page }) => {
   await page.goto("/");
@@ -427,20 +397,11 @@ test("sign-in asks for one restart when the running backend is older than the pa
   await expect(page.getByRole("button", { name: "Run Codex test" })).toBeEnabled();
 });
 
-test("the classic interface has the same sign-in", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("aium.ui", "classic"));
-  await page.goto("/settings");
-  const claude = page.getByRole("group", { name: "Claude sign-in" });
-  await claude.getByRole("button", { name: "Sign in to Claude" }).click();
-  await expect(claude).toContainText("Signed in", { timeout: 10_000 });
-});
-
 /** Answers for someone who has just downloaded the app. The test changes the returned object as that person goes on. */
 async function newPc(page: Page) {
   const absent: CliLogin = { available: false, source: null, signed_in: null, window_open: false, login_command: null };
   const clis: CliLogins["clis"] = { codex: { ...absent }, claude: { ...absent } };
   await page.route("**/api/v1/cli-login*", (route) => route.fulfill({ json: { script: "C:/synthetic/app/scripts/login.bat", clis } }));
-  // The classic Speed Test asks here whether there is a CLI.
   const none = { available: false, source: null, note: null };
   await page.route("**/api/v1/speedtest/status*", (route) => route.fulfill({ json: { ...speedStatus, clis: { codex: none, claude: none } } }));
   return clis;
@@ -450,53 +411,49 @@ const INSTALL = {
   Claude: "irm https://claude.ai/install.ps1 | iex",
 };
 
-for (const version of ["glass", "classic"] as const) {
-  test(`${version}: a first visit shows how to install and connect both CLIs, and follows along`, async ({ page, context }) => {
-    test.setTimeout(60_000);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.addInitScript((value) => localStorage.setItem("aium.ui", value), version);
-    const clis = await newPc(page);
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Get started: connect Codex and Claude" })).toBeVisible();
-    for (const name of ["Codex", "Claude"] as const) {
-      const card = page.getByRole("group", { name: `${name} sign-in` });
-      await expect(card.getByText(INSTALL[name], { exact: true })).toBeVisible();
-      await card.getByRole("button", { name: `Copy ${name} install command` }).click();
-      await expect(card.getByRole("button", { name: `Copied ${name} install command` })).toBeVisible();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL[name]);
-    }
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+test("a first visit shows how to install and connect both CLIs, and follows along", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const clis = await newPc(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Get started: connect Codex and Claude" })).toBeVisible();
+  for (const name of ["Codex", "Claude"] as const) {
+    const card = page.getByRole("group", { name: `${name} sign-in` });
+    await expect(card.getByText(INSTALL[name], { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: `Copy ${name} install command` }).click();
+    await expect(card.getByRole("button", { name: `Copied ${name} install command` })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(INSTALL[name]);
+  }
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 
-    // Installed in PowerShell: the page notices without a reload or a click.
-    const codex = page.getByRole("group", { name: "Codex sign-in" });
-    const line = "& 'C:/Users/qa/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe' login";
-    Object.assign(clis.codex, { available: true, source: "codex-native", signed_in: false, login_command: line });
-    await expect(codex.getByRole("button", { name: "Sign in to Codex" })).toBeEnabled({ timeout: 10_000 });
-    await expect(codex.getByText(line, { exact: true })).toBeVisible();
-    await expect(codex.getByText(INSTALL.Codex)).toHaveCount(0);
+  // Installed in PowerShell: the page notices without a reload or a click.
+  const codex = page.getByRole("group", { name: "Codex sign-in" });
+  const line = "& 'C:/Users/qa/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe' login";
+  Object.assign(clis.codex, { available: true, source: "codex-native", signed_in: false, login_command: line });
+  await expect(codex.getByRole("button", { name: "Sign in to Codex" })).toBeEnabled({ timeout: 10_000 });
+  await expect(codex.getByText(line, { exact: true })).toBeVisible();
+  await expect(codex.getByText(INSTALL.Codex)).toHaveCount(0);
 
-    for (const cli of Object.values(clis)) Object.assign(cli, { available: true, source: "path", signed_in: true });
-    await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toBeVisible({ timeout: 10_000 });
-    await page.getByRole("button", { name: "Done" }).click();
-    await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toHaveCount(0);
-  });
+  for (const cli of Object.values(clis)) Object.assign(cli, { available: true, source: "path", signed_in: true });
+  await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("heading", { name: "Codex and Claude are connected" })).toHaveCount(0);
+});
 
-  test(`${version}: the guide stays hidden once closed, and its steps stay in Settings`, async ({ page }) => {
-    await page.addInitScript((value) => localStorage.setItem("aium.ui", value), version);
-    await newPc(page);
-    await page.goto("/");
-    await page.getByRole("button", { name: "Hide", exact: true }).click();
-    await page.reload();
-    await expect(heading(page, "Overview")).toBeVisible();
-    await expect(page.getByText("Get started", { exact: false })).toHaveCount(0);
+test("the guide stays hidden once closed, and its steps stay in Settings", async ({ page }) => {
+  await newPc(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await page.reload();
+  await expect(heading(page, "Overview")).toBeVisible();
+  await expect(page.getByText("Get started", { exact: false })).toHaveCount(0);
 
-    await page.goto("/speedtest");
-    await page.getByRole("link", { name: "How to install" }).first().click();
-    await expect(heading(page, "Settings")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "CLI setup" })).toBeInViewport();
-    await expect(page.getByText(INSTALL.Claude, { exact: true })).toBeVisible();
-  });
-}
+  await page.goto("/speedtest");
+  await page.getByRole("link", { name: "How to install" }).first().click();
+  await expect(heading(page, "Settings")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "CLI setup" })).toBeInViewport();
+  await expect(page.getByText(INSTALL.Claude, { exact: true })).toBeVisible();
+});
 
 test("nobody with both CLIs connected sees the guide", async ({ page }) => {
   const clis = await newPc(page);

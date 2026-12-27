@@ -20,8 +20,6 @@ export default defineConfig({
     baseURL: uiOrigin,
     channel,
     trace: "retain-on-failure",
-    // The specs written for the classic interface keep testing it; glass.spec.ts starts without this choice.
-    storageState: { cookies: [], origins: [{ origin: uiOrigin, localStorage: [{ name: "aium.ui", value: "classic" }] }] },
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } },
