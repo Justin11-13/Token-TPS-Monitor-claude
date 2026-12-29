@@ -111,6 +111,23 @@ def save_run(conn: sqlite3.Connection, run: RunRow, answers: Sequence[AnswerRow]
         conn.executemany(f"INSERT INTO answers VALUES ({','.join('?' * 8)})", [astuple(a) for a in answers])
 
 
+def recent_durations(
+    conn: sqlite3.Connection, suite: int, model: str, effort: str
+) -> dict[str, list[int]]:
+    """Only timing hints, including finished questions from interrupted runs."""
+    rows = conn.execute(
+        "WITH recent AS (SELECT run_id FROM runs WHERE suite_version = ? AND provider = 'codex' "
+        "AND model = ? AND effort = ? ORDER BY started_at DESC LIMIT 5) "
+        "SELECT question_id, duration_ms FROM recent JOIN answers USING(run_id) "
+        "WHERE served_model = ? AND outcome IN ('correct', 'wrong', 'no_answer') AND duration_ms > 0",
+        (suite, model, effort, model),
+    )
+    samples: dict[str, list[int]] = {}
+    for question_id, ms in rows:
+        samples.setdefault(question_id, []).append(ms)
+    return samples
+
+
 def load_runs(
     conn: sqlite3.Connection, suite_version: int, provider: str | None = None, model: str | None = None
 ) -> list[StoredRun]:

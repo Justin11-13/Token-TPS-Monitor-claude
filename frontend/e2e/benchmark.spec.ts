@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { checkScrollbars } from "./scrollbars";
 import { expect, test, type Page } from "@playwright/test";
 import type { Benchmark, BenchmarkGroup } from "../src/lib/types";
 
@@ -16,6 +17,7 @@ function group(overrides: Partial<BenchmarkGroup> = {}): BenchmarkGroup {
 }
 
 const GROUPS = [
+  group({ method: "codex.quick.speedtest" }),
   group(),
   group({ effort: "medium", samples: 3, low_sample: true, quality: { Measured: 3 }, output_tokens_median: 600 }),
   group({ model: LONG_MODEL, ttft_ms: { median: null, avg: null, samples: 0 }, cache_hit_rate: null }),
@@ -60,7 +62,7 @@ for (const theme of ["light", "dark"]) {
     await page.goto("/benchmark");
     const lanes = statistics(page, "Codex · per response");
     await expect(lanes.getByRole("button", { name: LONG_MODEL })).toBeVisible();
-    await expect(page.getByRole("button", { name: LONG_MODEL, exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Model comparison chart" })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("ranking.png") });
     await contained(page);
     const row = lanes.getByRole("button", { name: /qa-codex-standard.*high effort/ });
@@ -82,6 +84,7 @@ for (const theme of ["light", "dark"]) {
 test("benchmark controls, guide and model visibility work", async ({ page }) => {
   await populate(page);
   await page.goto("/benchmark");
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   const guide = page.getByRole("button", { name: "How to read", exact: true });
   await expect(guide).toHaveAttribute("aria-expanded", "false");
   await guide.click();
@@ -91,8 +94,6 @@ test("benchmark controls, guide and model visibility work", async ({ page }) => 
   await page.getByRole("button", { name: "Request TPS", exact: true }).click();
   await expect(page.getByRole("button", { name: "Request TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: /^Request TPS by answer size/ })).toBeVisible();
-  await page.getByRole("button", { name: "7 days", exact: true }).click();
-  await expect(page.getByRole("button", { name: "7 days", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "Model", exact: true }).click();
   const quality = page.getByRole("group", { name: "Data quality" });
   const partial = quality.getByRole("button", { name: /Partial/ });
@@ -137,6 +138,7 @@ test("Claude opens on the metric its logs support and says why another one is em
   });
   await page.goto("/benchmark?provider=claude");
   const lanes = statistics(page, "Claude · End-to-End TPS");
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   await expect(page.getByRole("button", { name: "End-to-End TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(lanes.getByRole("button", { name: /qa-claude-standard/ })).toBeVisible();
   await page.getByRole("button", { name: "Generation TPS", exact: true }).click();
@@ -151,6 +153,7 @@ test("an empty ranking stays honest and usable", async ({ page }) => {
   await page.goto("/benchmark?provider=codex");
   await expect(page.getByText("No samples for this metric in this range", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Model comparison chart" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   await page.getByRole("button", { name: "End-to-End TPS", exact: true }).click();
   await expect(page.getByRole("button", { name: "End-to-End TPS", exact: true })).toHaveAttribute("aria-pressed", "true");
   await contained(page);
@@ -161,9 +164,35 @@ test("a live resize keeps the chart and the statistics usable", async ({ page },
   await populate(page, "dark");
   for (const width of [640, 1440, 639]) {
     await page.setViewportSize({ width, height: 760 });
-    if (width === 640) await page.goto("/benchmark");
+    if (width === 640) {
+      await page.goto("/benchmark");
+      await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    }
     await expect(page.getByRole("region", { name: "Model comparison chart", exact: true })).toBeVisible();
     await expect(statistics(page, "Codex · per response").getByRole("button", { name: /high effort/ }).first()).toBeVisible();
     await contained(page);
   }
+});
+
+test("combined chart matches effort and opens test history without a date picker", async ({ page }) => {
+  await populate(page);
+  await page.route("**/api/v1/intelligence*", route => route.fulfill({ json: { rows: [{
+    provider: "codex", model: "qa-codex-standard", effort: "high", score: 0.875,
+    history: [{ run_id: "sample", started_at: 1700000000, correct: 7, graded: 8 }],
+  }] } }));
+  await page.goto("/benchmark");
+  await expect(page.getByRole("group", { name: "Time range" })).toHaveCount(0);
+  const scatter = page.getByRole("figure", { name: "Speed versus intelligence" });
+  await expect(scatter.locator(".bench-point")).toHaveCount(1);
+  await expect(scatter.locator(".bench-point")).toHaveAccessibleName(/42.5 tok\/s.*87.5%/);
+  await expect(page.getByText("Codex · Quick", { exact: true })).toHaveCount(0);
+  await scatter.locator(".bench-key button").click();
+  await checkScrollbars(page);
+  await expect(scatter.locator(".bench-point")).toHaveAttribute("aria-pressed", "true");
+  const chart = page.getByRole("figure", { name: "Speed and intelligence by model" });
+  await expect(chart.getByText("87.5%", { exact: true })).toHaveCount(1);
+  await expect(chart.getByText("42.5", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Test history" })).toContainText("7/8");
+  await checkScrollbars(page);
 });

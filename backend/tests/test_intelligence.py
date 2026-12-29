@@ -4,13 +4,16 @@ running against fake CLIs, storage and the statistics."""
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import itertools
 import re
 import sqlite3
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -28,8 +31,18 @@ from ai_usage_monitor.repositories.intelligence_store import (
     save_run,
 )
 from ai_usage_monitor.services.intelligence import IntelligenceRun, IntelligenceService, is_alias
-from ai_usage_monitor.services.intelligence_suite import CATEGORIES, QUESTIONS, Question, grade
-from ai_usage_monitor.services.speedtest import CliInfo, SpeedTestError
+from ai_usage_monitor.services.intelligence_suite import (
+    CATEGORIES,
+    FULL,
+    KNOWLEDGE,
+    PROFESSIONAL,
+    QUESTIONS,
+    REASONING,
+    STANDARD,
+    Question,
+    grade,
+)
+from ai_usage_monitor.services.speedtest import CliInfo, Meter, Run, SpeedTestError
 
 FAKE = str(Path(__file__).with_name("fake_cli.py"))
 DAY = 86400.0
@@ -188,7 +201,7 @@ SOLVERS = {
 }
 
 
-@pytest.mark.parametrize("question", QUESTIONS, ids=lambda q: q.id)
+@pytest.mark.parametrize("question", REASONING, ids=lambda q: q.id)
 def test_expected_answer_is_right(question: Question) -> None:
     assert SOLVERS[question.id](question.body) == question.expected
     assert question.prompt.startswith(question.body) and "ANSWER: <" in question.prompt
@@ -196,8 +209,67 @@ def test_expected_answer_is_right(question: Question) -> None:
 
 
 def test_suite_is_balanced() -> None:
-    assert len({q.id for q in QUESTIONS}) == len(QUESTIONS) == 12
-    assert [sum(q.category == c for q in QUESTIONS) for c in CATEGORIES] == [2] * 6
+    for items, each in ((STANDARD, 2), (QUESTIONS, 5), (PROFESSIONAL, 10)):
+        assert len({q.id for q in items}) == len({q.prompt for q in items}) == len(items) == 12 * each
+        assert [sum(q.category == c for q in items) for c in CATEGORIES] == [each] * 12
+    assert set(STANDARD) < set(QUESTIONS) < set(PROFESSIONAL)
+    assert len(FULL) == 300
+
+
+def test_public_bank_and_fixed_selection() -> None:
+    path = Path(__file__).parents[1] / "src/ai_usage_monitor/services/aa_public/omniscience-v1.1.csv"
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        rows = list(csv.DictReader(source))
+    assert len(rows) == len({row["question_id"] for row in rows}) == 300
+    by_id = {q.id: q for q in FULL}
+    assert all("without tools" not in q.prompt and "UNKNOWN" not in q.prompt for q in FULL)
+    assert grade(by_id["aa-27"], "After checking:\n**Perpendicular.** [1](https://example.org)") == "correct"
+    assert grade(by_id["aa-28"], "Answer: Raynaud and Gruson.\nSources: example") == "correct"
+    for row in rows:
+        question = by_id["aa-" + row["question_id"]]
+        for template in ("ANSWER: {}", "ANSWER: <{}>", "**ANSWER:** {}", "**ANSWER:**\r\n<{}>"):
+            assert grade(question, template.format(row["answer"])) == "correct", question.id
+        assert grade(question, "ANSWER: <UNKNOWN>") == "no_answer"
+        assert grade(question, "ANSWER: <not-the-answer>") == "wrong"
+    expected = ["-1", "2004", "3.13", "4", "$5.47", "2000", "2004", "Loretta Bender",
+                "1130", "Demosthenes", "269", "148-285"]
+    for q, answer in zip(KNOWLEDGE, expected, strict=True):
+        row = next(r for r in rows if "aa-" + r["question_id"] == q.id)
+        assert q.body == row["question"] and row["answer"] == answer
+        assert grade(q, f"ANSWER: {answer}") == "correct"
+        assert grade(q, "ANSWER: UNKNOWN") == "no_answer"
+        assert grade(q, "ANSWER: 987654") == "wrong"
+    assert grade(KNOWLEDGE[0], "ANSWER: −1") == "correct"
+    assert grade(KNOWLEDGE[0], "ANSWER: 1") == "wrong"
+    assert grade(KNOWLEDGE[2], "ANSWER: Python 3.13") == "correct"
+    assert grade(KNOWLEDGE[4], "ANSWER: 5.47 USD") == "correct"
+    assert grade(KNOWLEDGE[-1], "ANSWER: 148–285") == "correct"
+
+
+def test_combined_and_short_suites_are_independent(tmp_path: Path) -> None:
+    sent: list[str] = []
+    keys = {q.prompt: q for q in PROFESSIONAL + FULL}
+
+    def driver(cli: Any, request: Run, meter: Meter, workdir: Path) -> dict[str, int]:
+        q = keys[request.prompt]
+        sent.append(q.id)
+        request.answer = "ANSWER: " + q.expected
+        return {}
+
+    svc = _service(tmp_path, questions=QUESTIONS, drivers={"codex": driver})
+    for name, suite in (
+        ("standard", STANDARD), ("advanced", QUESTIONS), ("professional", PROFESSIONAL),
+        ("full", FULL), ("reasoning", REASONING), ("knowledge", KNOWLEDGE),
+    ):
+        sent.clear()
+        run = svc.start("codex", "gpt-test", "low", name)
+        assert _finish(run) == ["correct"] * len(suite)
+        assert sorted(sent) == sorted(q.id for q in suite)
+        if name == "standard":
+            assert all(key.startswith("aa-") for key in sent[:2])
+        ((_, answers),) = svc.completed(suite=name)
+        assert len(answers) == len(suite)
+    assert len(svc.completed()[0][1]) == 60
 
 
 @pytest.mark.parametrize(
@@ -212,7 +284,10 @@ def test_suite_is_balanced() -> None:
         ("ANSWER: -6523", "wrong"),
         ("ANSWER: 65.23", "wrong"),
         ("ANSWER: 65230", "wrong"),
-        ("The result is 6523.", "no_answer"),
+        ("The result is 6523.", "correct"),
+        ("After checking:\n6523", "correct"),
+        ("最终答案：6523。", "correct"),
+        ("Final answer: 6523 [1](https://example.org)", "correct"),
         ("ANSWER:", "no_answer"),
         ("", "no_answer"),
     ],
@@ -249,6 +324,24 @@ def _service(tmp_path: Path, mode: str = "quiz", **kwargs: Any) -> IntelligenceS
 def _finish(run: IntelligenceRun) -> list[str]:
     assert run.finished.wait(30)
     return [a.outcome for a in run.answers]
+
+
+def test_activity_reports_the_puzzle_and_phase_but_never_the_reply(tmp_path: Path) -> None:
+    def writing(_cli: object, request: Run, _meter: Meter, _workdir: Path) -> dict[str, int]:
+        request.phase("streaming")
+        request.answer = "private reply"
+        status = service.status()["run"]
+        assert "private reply" not in str(status)
+        activity = status["activity"]
+        assert activity["phase"] == "writing" and activity["elapsed_ms"] >= 0
+        assert activity["body"] == THREE[0].body and activity["question_id"] == "q1"
+        request.answer = "ANSWER: one"
+        return {}
+
+    service = _service(tmp_path, questions=THREE[:1], drivers={"codex": writing})
+    run = service.start("codex", None, None)
+    assert _finish(run) == ["correct"]
+    assert run.current is None and service.status()["run"]["activity"] is None
 
 
 def test_codex_run_is_graded_and_stored_without_the_answer(tmp_path: Path) -> None:
@@ -294,11 +387,11 @@ def test_rerouted_model_is_noticed(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("mode", ["quiz-tool", "quiz-hidden-tool"])
-def test_tool_use_is_not_graded(tmp_path: Path, mode: str) -> None:
+def test_tool_use_is_graded(tmp_path: Path, mode: str) -> None:
     svc = _service(tmp_path, mode)
-    assert _finish(svc.start("codex", None, None)) == ["tool_used"] * 3
+    assert _finish(svc.start("codex", None, None)) == ["correct", "correct", "wrong"]
     (row,) = intel.leaderboard(svc.completed(), THREE)
-    assert (row["score"], row["rank"], row["graded"], row["ungraded"]) == (None, None, 0, 3)
+    assert (row["correct"], row["graded"], row["ungraded"]) == (2, 3, 0)
 
 
 def test_plan_limit_ends_the_run_without_a_score(tmp_path: Path) -> None:
@@ -330,6 +423,56 @@ def test_repeated_errors_end_the_run(tmp_path: Path) -> None:
     assert svc.status()["run"]["error_message"] == "overloaded" and svc.completed() == []
 
 
+@pytest.mark.parametrize("finish", ["complete", "stop", "limit"])
+def test_parallel_codex_is_bounded_and_stops_both_requests(tmp_path: Path, finish: str) -> None:
+    questions = [_q(i, str(i)) for i in range(6)]
+    calls: list[int] = []
+    pair = threading.Barrier(3)
+    release = threading.Event()
+    drained = threading.Event()
+
+    def driver(cli: Any, request: Run, meter: Meter, workdir: Path) -> dict[str, int]:
+        index = int(request.prompt.splitlines()[0].split()[-1])
+        calls.append(index)
+        assert request.effort == "high" and request.isolated and not request.answer
+        request.answer = "private reply"
+        if index in (2, 3):
+            pair.wait(timeout=5)
+            if index == 3:
+                assert release.wait(5)
+                if finish == "limit":
+                    raise SpeedTestError("rate_limited", "limit")
+            if finish != "complete":
+                assert request.cancel.wait(5)
+                drained.set()
+                raise SpeedTestError("cancelled", "cancelled")
+            if index == 2:
+                assert drained.wait(5)
+        if index == 4:
+            drained.set()
+        request.answer = f"ANSWER: {index}"
+        return {}
+
+    svc = _service(tmp_path, drivers={"codex": driver}, questions=questions)
+    run = svc.start("codex", "gpt-fake", "high")
+    pair.wait(timeout=5)
+    status = svc.status()["run"]
+    assert "private reply" not in str(status)
+    assert [a["question_id"] for a in status["activities"]] == ["q2", "q3"]
+    assert sorted(calls) == [0, 1, 2, 3]
+    if finish == "stop":
+        assert svc.cancel(run.run_id)
+    release.set()
+    outcomes = _finish(run)
+    assert drained.is_set() and not run.active
+    if finish == "complete":
+        assert outcomes == ["correct"] * 6 and sorted(calls) == list(range(6))
+        assert [a.question_id for a in run.answers] == [q.id for q in questions]
+    else:
+        assert run.error and run.error.category == ("cancelled" if finish == "stop" else "rate_limited")
+        assert sorted(calls) == [0, 1, 2, 3] and svc.completed() == []
+
+
 def test_single_error_is_left_out_of_the_score(tmp_path: Path) -> None:
     def flaky(cli: Any, run: Any, meter: Any, workdir: Path) -> dict[str, int | None]:
         if "two" in run.prompt:
@@ -352,10 +495,12 @@ def test_cancel_and_busy(tmp_path: Path) -> None:
     deadline = time.monotonic() + 20
     while (run.current is None or run.current.status != "waiting") and time.monotonic() < deadline:
         time.sleep(0.02)
+    request = run.current
+    assert request is not None and request.proc is not None
     assert not svc.cancel("0" * 32)
     assert svc.cancel(run.run_id)
     assert _finish(run) == [] and run.status == "cancelled"
-    assert run.current is not None and run.current.proc is not None and run.current.proc.poll() is not None
+    assert request.proc.poll() is not None and run.current is None
     assert not svc.cancel(run.run_id)
 
 
@@ -407,6 +552,43 @@ def _run(
 
 
 FOUR = tuple(_q(i, "x") for i in range(1, 5))
+
+
+def test_adaptive_order_uses_only_matching_timings_and_keeps_scores_in_suite_order(tmp_path: Path) -> None:
+    questions = tuple(_q(i, str(i)) for i in range(1, 7))
+    with contextlib.closing(open_store(tmp_path)) as conn:
+        for at, effort, suite, served in (
+            (1, "low", 10, "gpt-test"), (2, "high", 10, "gpt-test"),
+            (3, "low", 1, "gpt-test"), (4, "low", 10, "gpt-other"),
+        ):
+            row, answers = _run(at, "cccccc", model="gpt-test", effort=effort, served=served, suite=suite)
+            times = [30, 22, 5, 6, 80, 60] if at == 1 else [1, 2, 3, 4, 5, 6]
+            save_run(conn, replace(row, status="error"), [
+                replace(a, duration_ms=ms * 1000) for a, ms in zip(answers, times, strict=True)
+            ])
+
+    calls: list[int] = []
+
+    def driver(cli: Any, request: Run, meter: Meter, workdir: Path) -> dict[str, int]:
+        i = int(request.prompt.splitlines()[0].split()[-1])
+        calls.append(i)
+        request.model = "gpt-test"
+        request.effort = "low"
+        request.answer = f"ANSWER: {i}"
+        return {}
+
+    svc = _service(tmp_path, drivers={"codex": driver}, questions=questions)
+    assert not svc.completed()
+    probe = IntelligenceRun("probe", "codex", "gpt-test", "low", questions)
+    assert svc._order(probe, list(range(6)), 2) == [2, 3, 4, 5, 0, 1]
+    assert svc._order(replace(probe, provider="claude"), list(range(6)), 2) == list(range(6))
+    assert svc._order(replace(probe, effort="xhigh"), list(range(6)), 2) == list(range(6))
+    for model, effort, first_two in (("gpt-test", "low", [3, 4]), (None, None, [1, 3])):
+        calls.clear()
+        run = svc.start("codex", model, effort)
+        assert _finish(run) == ["correct"] * 6
+        assert calls[:2] == first_two and sorted(calls) == list(range(1, 7))
+        assert [a.question_id for a in run.answers] == [q.id for q in questions]
 
 
 def test_score_interval_and_ties() -> None:

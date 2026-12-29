@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import { expect, test, type Page } from "@playwright/test";
 
+import { checkNavigation } from "./navigation-links";
+
 const pages = [
   ["/", "Overview"],
   ["/live", "Live Monitor"],
@@ -26,7 +28,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("Could not load data:", { exact: false })).toHaveCount(0);
       await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
       const dock = page.getByRole("navigation", { name: "Main navigation" });
-      await expect(dock.getByRole("link")).toHaveCount(7);
+      await checkNavigation(dock);
       const current = dock.getByRole("link", { name: title, exact: true });
       await expect(current).toHaveAttribute("aria-current", "page");
       await expect(current).toBeInViewport();
@@ -54,10 +56,24 @@ test("navigation keeps provider and model scope; reset clears every global filte
   await expect(page).toHaveURL(/\/settings$/);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Claude", exact: true }).click();
+  await page.getByRole("group", { name: "Provider", exact: true }).getByRole("button", { name: "Claude", exact: true }).click();
   await expect(page).toHaveURL(/provider=claude/);
   await dock.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page).toHaveURL(/\/\?provider=claude$/);
+});
+
+test("immediate navigation uses the latest provider even before links re-render", async ({ page }) => {
+  await page.goto("/settings?provider=codex&model=old&project=qa");
+  const claude = page.getByRole("group", { name: "Provider", exact: true }).getByRole("button", { name: "Claude", exact: true });
+  const overview = page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Overview", exact: true });
+  await expect(claude).toBeVisible();
+  await page.evaluate(([button, link]) => {
+    (button as HTMLElement).click();
+    (link as HTMLElement).click();
+  }, [await claude.elementHandle(), await overview.elementHandle()] as const);
+  await expect(page).toHaveURL(/\/\?provider=claude&project=qa$/);
+  await expect(overview).toHaveAttribute("aria-current", "page");
+  await expect(claude).toHaveAttribute("aria-pressed", "true");
 });
 
 test("filters open, model selection works, and theme persists", async ({ page }) => {
@@ -68,12 +84,15 @@ test("filters open, model selection works, and theme persists", async ({ page })
   await page.getByRole("menuitemradio", { name: "Unknown model", exact: true }).click();
   await expect(page).toHaveURL(/model=__unknown__/);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Toggle theme" }).click();
+  const toggle = page.getByRole("button", { name: "Toggle theme" });
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await page.reload();
-  await expect(page.locator("html")).toHaveClass(/dark/);
-  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await toggle.click();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.reload();
+  await expect(toggle).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await toggle.click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
   await noOverflow(page);
 });
 

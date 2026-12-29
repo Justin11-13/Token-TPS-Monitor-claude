@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { SERIES_COLORS, type SeriesDef } from "@/lib/series";
 import { PROVIDER_META } from "@/components/common";
 import type { ProviderId, Series, TokenAgg, TokenField } from "@/lib/types";
@@ -5,34 +6,34 @@ import type { Gran } from "@/lib/usage-range";
 
 export const PRESETS: Record<Gran, { label: string; count: number }[]> = {
   hour: [
-    { label: "Today", count: 1 },
-    { label: "2 days", count: 2 },
-    { label: "7 days", count: 7 },
+    { label: tr("Today"), count: 1 },
+    { label: tr("2 days"), count: 2 },
+    { label: tr("7 days"), count: 7 },
   ],
   day: [
-    { label: "7 days", count: 7 },
-    { label: "30 days", count: 30 },
-    { label: "90 days", count: 90 },
+    { label: tr("7 days"), count: 7 },
+    { label: tr("30 days"), count: 30 },
+    { label: tr("90 days"), count: 90 },
   ],
   week: [
-    { label: "12 weeks", count: 12 },
-    { label: "26 weeks", count: 26 },
-    { label: "52 weeks", count: 52 },
+    { label: tr("12 weeks"), count: 12 },
+    { label: tr("26 weeks"), count: 26 },
+    { label: tr("52 weeks"), count: 52 },
   ],
   month: [
-    { label: "6 months", count: 6 },
-    { label: "12 months", count: 12 },
-    { label: "24 months", count: 24 },
+    { label: tr("6 months"), count: 6 },
+    { label: tr("12 months"), count: 12 },
+    { label: tr("24 months"), count: 24 },
   ],
 };
 
 export const METRICS: { key: TokenField; label: string }[] = [
-  { key: "processed_total", label: "Processed" },
-  { key: "output", label: "Output" },
-  { key: "fresh_input", label: "Fresh input" },
-  { key: "cache_read", label: "Cache read" },
-  { key: "cache_write", label: "Cache write" },
-  { key: "reasoning", label: "Reasoning" },
+  { key: "processed_total", label: tr("Processed") },
+  { key: "output", label: tr("Output") },
+  { key: "fresh_input", label: tr("Fresh input") },
+  { key: "cache_read", label: tr("Cache read") },
+  { key: "cache_write", label: tr("Cache write") },
+  { key: "reasoning", label: tr("Reasoning") },
 ];
 
 function keyLabel(key: string): { provider: ProviderId; model: string | null } {
@@ -65,10 +66,10 @@ export function usageView(d: Series, group: "provider" | "model", metric: TokenF
 }
 
 export const COMPOSITION_PARTS = [
-  { key: "fresh_input" as const, label: "Fresh input", color: "var(--chart-1)" },
-  { key: "cache_read" as const, label: "Cache read", color: "var(--chart-4)" },
-  { key: "cache_write" as const, label: "Cache write", color: "var(--chart-6)" },
-  { key: "output" as const, label: "Output", color: "var(--chart-3)" },
+  { key: "fresh_input" as const, label: tr("Fresh input"), color: "var(--chart-1)" },
+  { key: "cache_read" as const, label: tr("Cache read"), color: "var(--chart-4)" },
+  { key: "cache_write" as const, label: tr("Cache write"), color: "var(--chart-6)" },
+  { key: "output" as const, label: tr("Output"), color: "var(--chart-3)" },
 ];
 
 /** Processed-token parts for each provider with usage in range. Reasoning stays inside output. */

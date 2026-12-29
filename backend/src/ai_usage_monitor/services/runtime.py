@@ -38,11 +38,17 @@ class Runtime:
         self.settings = SettingsStore(cfg.db_path, cfg.display_timezone)
         self.collector = FileCollector(self._writer, cfg.roots, on_commit=self._on_commit)
         # The two tests never run at the same time: they would share the provider's limits and slow each other.
-        self.speedtest = SpeedTestService(
-            cfg.db_path, cfg.data_dir, self.settings.all, other_test_running=lambda: self.intelligence.running
-        )
-        self.intelligence = IntelligenceService(cfg.data_dir, other_test_running=lambda: self.speedtest.running)
+        start_lock = threading.RLock()
         self.cli_login = CliLoginService()
+        self.speedtest = SpeedTestService(
+            cfg.db_path, cfg.data_dir, self.settings.all, start_lock=start_lock,
+            login_ready=self.cli_login.ready,
+            other_test_running=lambda: self.intelligence.running,
+        )
+        self.intelligence = IntelligenceService(
+            cfg.data_dir, start_lock=start_lock, other_test_running=lambda: self.speedtest.running,
+            login_ready=self.cli_login.ready,
+        )
         self.updates = UpdateService(lambda: bool(self.settings.get("update_check_enabled")))
         self._listeners: list[Callable[[int], None]] = []
         self._queue: queue.Queue[str] = queue.Queue()

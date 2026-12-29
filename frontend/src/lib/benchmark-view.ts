@@ -1,47 +1,56 @@
+import { tr } from "@/lib/language";
 import type { BenchmarkGroup } from "@/lib/types";
 
 export const RANGES = [
-  { label: "7 days", days: 6 },
-  { label: "30 days", days: 29 },
-  { label: "90 days", days: 89 },
-  { label: "All time", days: null },
+  { label: tr("7 days"), days: 6 },
+  { label: tr("30 days"), days: 29 },
+  { label: tr("90 days"), days: 89 },
+  { label: tr("All time"), days: null },
 ] as const;
 
 export const METHOD_TITLES: Record<string, { title: string; desc: string }> = {
   "codex.task_duration": {
-    title: "Codex · End-to-End TPS",
-    desc: "Output ÷ task_complete.duration_ms — measured whole-task time, including tool calls",
+    title: tr("Codex · End-to-End TPS"),
+    desc: tr("Output ÷ task_complete.duration_ms — measured whole-task time, including tool calls"),
   },
   "claude.turn_timestamps": {
-    title: "Claude · End-to-End TPS",
-    desc: "Output ÷ (end_turn − prompt) line timestamps — estimated task time, including tools and approvals",
+    title: tr("Claude · End-to-End TPS"),
+    desc: tr("Output ÷ (end_turn − prompt) line timestamps — estimated task time, including tools and approvals"),
   },
   "codex.item_stream": {
-    title: "Codex · per response",
+    title: tr("Codex · per response"),
     desc: "Millisecond item stream timestamps of each model response (reasoning + message + tool arguments)",
   },
+  "codex.quick.speedtest": {
+    title: tr("Codex · Quick"),
+    desc: tr("Copy a fixed short paragraph. Compare with other Quick runs at the same effort."),
+  },
+  "claude.quick.speedtest": {
+    title: tr("Claude · Quick"),
+    desc: tr("Copy a fixed short paragraph. Compare with other Quick runs at the same effort."),
+  },
   "codex.speedtest": {
-    title: "Codex · Speed Test",
-    desc: "One fixed prompt, timed while it streams on this PC — not real tasks",
+    title: tr("Codex · Standard"),
+    desc: tr("One fixed prompt, timed while it streams on this PC — not real tasks"),
   },
   "claude.speedtest": {
-    title: "Claude · Speed Test",
-    desc: "One fixed prompt, timed while it streams on this PC — not real tasks",
+    title: tr("Claude · Standard"),
+    desc: tr("One fixed prompt, timed while it streams on this PC — not real tasks"),
   },
   "claude.otel.api_request": {
-    title: "Claude · per request (OpenTelemetry)",
+    title: tr("Claude · per request (OpenTelemetry)"),
     desc: "api_request.duration_ms reported by Claude Code",
   },
   "claude.otel.llm_request": {
-    title: "Claude · per request (OpenTelemetry traces)",
+    title: tr("Claude · per request (OpenTelemetry traces)"),
     desc: "llm_request span duration and TTFT; retries downgrade quality",
   },
 };
 
 export const METRICS = [
-  { value: "generation", label: "Generation TPS", short: "Generation", hint: "Output ÷ time after the first streamed output — closest to model speed" },
-  { value: "request", label: "Request TPS", short: "Request", hint: "Output ÷ whole request time incl. waiting for the first token" },
-  { value: "end_to_end", label: "End-to-End TPS", short: "End-to-End", hint: "Output ÷ whole task time incl. tools and approvals" },
+  { value: "generation", label: tr("Generation TPS"), short: tr("Generation"), hint: tr("Output ÷ time after the first streamed output — closest to model speed") },
+  { value: "request", label: tr("Request TPS"), short: tr("Request"), hint: tr("Output ÷ whole request time incl. waiting for the first token") },
+  { value: "end_to_end", label: tr("End-to-End TPS"), short: tr("End-to-End"), hint: tr("Output ÷ whole task time incl. tools and approvals") },
 ] as const;
 
 const isSpeedTest = (g: BenchmarkGroup) => g.method.endsWith(".speedtest");

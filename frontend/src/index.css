@@ -79,5 +79,5 @@ button, a, [role="combobox"] { -webkit-tap-highlight-color: transparent; }
 button:not(:disabled), [role="combobox"] { cursor: pointer; }
 :where(button, a, input, select, [tabindex]) { scroll-margin-top: 180px; scroll-margin-bottom: 120px; }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-delay: 0s !important; transition-delay: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import type { Overview, ProviderId, QuotaItem, Quotas } from "@/lib/types";
 
 const PROVIDERS: ProviderId[] = ["codex", "claude"];
@@ -10,10 +11,10 @@ export function providersInScope(provider: string): ProviderId[] {
 }
 
 export const PERIODS: { key: keyof Overview["periods"]; label: string }[] = [
-  { key: "today", label: "Today" },
-  { key: "7d", label: "7 days" },
-  { key: "30d", label: "30 days" },
-  { key: "month", label: "This month" },
+  { key: "today", label: tr("Today") },
+  { key: "7d", label: tr("7 days") },
+  { key: "30d", label: tr("30 days") },
+  { key: "month", label: tr("This month") },
 ];
 
 /** Windows of the most recently observed Codex limit scope, shortest first. */

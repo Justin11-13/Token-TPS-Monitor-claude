@@ -83,6 +83,9 @@ export interface ModelUsage {
 }
 
 export interface QuotaItem {
+  forecast?: {start:string; initial_remaining:number;tokens:TokenAgg|null;capacity:number|null;
+    historical:number|null;samples:number;basis:string;remaining:number|null;seconds:number|null;
+    until_reset:boolean;pace_seconds:number;points:number;fresh:boolean}|null;
   provider: ProviderId;
   limit_id: string;
   scope: string;
@@ -393,7 +396,10 @@ export interface ProjectItem {
   last_event_at: string | null;
 }
 
+export type SpeedProfile = "quick" | "standard";
+
 export interface SpeedRunSummary {
+  profile?: SpeedProfile;
   run_id: string;
   provider: ProviderId;
   model: string | null;
@@ -405,6 +411,7 @@ export interface SpeedRunSummary {
 }
 
 export interface SpeedTestStatus {
+  codex_login?: CliLogin;
   clis: Record<ProviderId, { available: boolean; source: string | null; note: string | null; logged_in?: boolean | null; login_command?: string }>;
   active: SpeedRunSummary | null;
   prompt: string;
@@ -412,7 +419,16 @@ export interface SpeedTestStatus {
 
 export type IntelligenceOutcome = "correct" | "wrong" | "no_answer" | "error" | "tool_used";
 
+export interface PuzzleActivity {
+  question_id: string;
+  body: string;
+  phase: string;
+  elapsed_ms: number;
+}
+
 export interface IntelligenceRun {
+  activity?: PuzzleActivity | null;
+  activities?: PuzzleActivity[];
   run_id: string;
   provider: ProviderId;
   model: string | null;
@@ -425,7 +441,10 @@ export interface IntelligenceRun {
   error_message: string | null;
 }
 
+export type QuizSuite = "standard" | "advanced" | "professional" | "full";
+
 export interface IntelligenceStatus {
+  suite?: QuizSuite;
   running: boolean;
   run: IntelligenceRun | null;
   suite_version: number;
@@ -474,6 +493,7 @@ export interface IntelligenceBoard {
 }
 
 export interface CliLogin {
+  subscription?: "active" | "plan" | "inactive" | "unknown";
   available: boolean;
   source: string | null;
   /** null: the CLI did not give a clear answer. */
@@ -492,6 +512,9 @@ export interface CliLogins {
 }
 
 export interface SpeedResult {
+  reasoning_started_ms?: number | null;
+  answer_chunks?: number;
+  answer_words?: number;
   model?: string | null;
   ttft_ms: number | null;
   answer_ttft_ms: number | null;
@@ -512,6 +535,7 @@ export interface SpeedResult {
 }
 
 export interface SpeedTestRow extends SpeedResult {
+  profile?: SpeedProfile;
   run_id: string;
   provider: ProviderId;
   model: string | null;
@@ -525,14 +549,16 @@ export interface SpeedTestRow extends SpeedResult {
 }
 
 export type SpeedEvent =
-  | { type: "phase"; seq: number; phase: string; elapsed_ms?: number; model?: string | null; client?: string | null }
+  | { type: "phase"; seq: number; phase: string; elapsed_ms?: number; startup_ms?: number; effort?: string | null; model?: string | null; client?: string | null }
   | {
       type: "progress";
       seq: number;
       elapsed_ms: number | null;
       ttft_ms: number | null;
+      answer_ttft_ms?: number | null;
       answer_chars: number;
       reasoning_chars: number;
+      reasoning_started_ms?: number | null;
       est_tokens: number;
       live_tps_estimate: number | null;
       text: string;

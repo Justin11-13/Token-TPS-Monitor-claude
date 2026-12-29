@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 // Only collector-backed data changes with a committed revision. Settings and CLI probes have their own updates.
-const COLLECTED = new Set(["overview", "live", "usage", "benchmarks", "sessions", "session", "turnRequests", "quotas", "diagnostics", "models", "projects", "health"]);
+const COLLECTED = new Set(["agents", "overview", "live", "usage", "benchmarks", "sessions", "session", "turnRequests", "quotas", "diagnostics", "models", "projects", "health"]);
 
 /** Coalesce bursts and finish each refresh before starting the next one. */
 export function revisionRefresh(client: QueryClient, interval = 2500) {

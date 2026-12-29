@@ -1,5 +1,6 @@
+import { tr } from "@/lib/language";
 import { Check, ChevronsUpDown, Minus, Plus } from "lucide-react";
-import { DropdownMenu, ScrollArea, Switch as SwitchPrimitive } from "radix-ui";
+import { DropdownMenu, Switch as SwitchPrimitive } from "radix-ui";
 import {
   useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type PointerEvent, type ReactNode,
@@ -9,11 +10,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { ProviderId, Quality } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { attachRefraction } from "./liquid";
+import { Scroller } from "./scroller";
+
+export { Scroller };
 
 /* ---------- Glass ---------- */
 
 const PANES = {
-  chrome: { bezel: 22, depth: 26 },
+  chrome: { bezel: 16, depth: 12 },
   plate: { bezel: 26, depth: 34 },
   gate: { bezel: 46, depth: 62 },
   pop: { bezel: 18, depth: 20 },
@@ -46,33 +50,33 @@ export function Lens({ current, className }: { current: string; className?: stri
     const lens = ref.current;
     const host = lens?.parentElement;
     if (!lens || !host) return;
-    const place = (travel: boolean) => {
-      const item = host.querySelector<HTMLElement>('[data-current="true"]');
-      if (!item) {
-        lens.style.opacity = "0";
-        return;
-      }
+    const item = host.querySelector<HTMLElement>('[data-current="true"]');
+    if (!item) {
+      lens.style.opacity = "0";
+      placed.current = false;
+      return;
+    }
+    let travel = placed.current;
+    // Measure in the browser's pre-paint resize pass, after the route has laid
+    // out. Only a change of selection should animate, never a window resize.
+    const observer = new ResizeObserver(() => {
+      if (!lens.isConnected || !item.isConnected) return;
       const left = item.offsetLeft;
       const top = item.offsetTop;
+      const right = host.clientWidth - left - item.offsetWidth;
+      const bottom = host.clientHeight - top - item.offsetHeight;
       const forward = left > lens.offsetLeft || top > lens.offsetTop;
       lens.dataset.travel = !travel ? "none" : forward ? "forward" : "back";
       lens.style.opacity = "1";
       lens.style.left = `${left}px`;
       lens.style.top = `${top}px`;
-      lens.style.right = `${host.clientWidth - left - item.offsetWidth}px`;
-      lens.style.bottom = `${host.clientHeight - top - item.offsetHeight}px`;
-    };
-    place(placed.current);
-    placed.current = true;
-    let size = `${host.clientWidth} ${host.clientHeight}`;
-    const observer = new ResizeObserver(() => {
-      // The first callback usually repeats the size just used; placing again would cut the travel short.
-      const now = `${host.clientWidth} ${host.clientHeight}`;
-      if (now === size) return;
-      size = now;
-      place(false);
+      lens.style.right = `${right}px`;
+      lens.style.bottom = `${bottom}px`;
+      placed.current = true;
+      travel = false;
     });
     observer.observe(host);
+    observer.observe(item);
     return () => observer.disconnect();
   }, [current]);
   return <span ref={ref} className={cn("g-lens", className)} aria-hidden="true" />;
@@ -154,7 +158,8 @@ export interface PickerGroup {
 }
 
 /** Single choice from a list. Opens and closes as a glass sheet and supports arrow keys and typing ahead. */
-export function Picker({ label, value, groups, onChange, className, align = "start" }: {
+export function Picker({ label, value, groups, onChange, className, align = "start", loading }: {
+  loading?: boolean;
   label: string;
   value: string;
   groups: PickerGroup[];
@@ -163,8 +168,21 @@ export function Picker({ label, value, groups, onChange, className, align = "sta
   align?: "start" | "end";
 }) {
   const current = groups.flatMap((g) => g.options).find((o) => o.value === value)?.label ?? value;
+  // Radix searches mounted items. Retry a pending prefix once if options
+  // arrive after typing, while focus still belongs to this menu.
+  const menu = useRef<HTMLDivElement>(null);
+  const pending = useRef({ text: "", at: 0 });
+  useLayoutEffect(() => {
+    if (loading) return;
+    const { text, at } = pending.current;
+    pending.current.text = "";
+    const list = menu.current;
+    if (!text || !list?.contains(document.activeElement) || performance.now() - at > 1000) return;
+    const items = list.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+    Array.from(items).find(item => item.textContent.trim().toLowerCase().startsWith(text))?.focus();
+  }, [loading]);
   return (
-    <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Root modal={false} onOpenChange={() => { pending.current.text = ""; }}>
       <DropdownMenu.Trigger asChild>
         <button type="button" className={cn("g-picker", className)} aria-label={`${label}: ${current}`} data-lit data-press>
           <Swap id={value} className="truncate">{current}</Swap>
@@ -172,7 +190,17 @@ export function Picker({ label, value, groups, onChange, className, align = "sta
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="g-pop g-menu" sideOffset={8} align={align} collisionPadding={12}>
+        <DropdownMenu.Content ref={menu} className="g-pop g-menu" sideOffset={8} align={align} collisionPadding={12}
+          aria-busy={loading}
+          onKeyDown={e => {
+            if (!loading) return;
+            const now = performance.now();
+            const prefix = now - pending.current.at < 1000 ? pending.current.text : "";
+            const char = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+            pending.current = { text: char ? prefix + e.key.toLowerCase() : "", at: now };
+          }}
+          onPointerMove={() => { pending.current.text = ""; }}
+        >
           <Pane kind="pop" />
           <Scroller className="g-menu-scroll">
             <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
@@ -180,7 +208,7 @@ export function Picker({ label, value, groups, onChange, className, align = "sta
                 <DropdownMenu.Group key={g.label ?? i}>
                   {g.label && <DropdownMenu.Label className="g-menu-label">{g.label}</DropdownMenu.Label>}
                   {g.options.map((o) => (
-                    <DropdownMenu.RadioItem key={o.value} value={o.value} className="g-menu-item">
+                    <DropdownMenu.RadioItem key={o.value} value={o.value} textValue={o.label} className="g-menu-item">
                       <span className="min-w-0 [overflow-wrap:anywhere]">{o.label}</span>
                       <DropdownMenu.ItemIndicator className="g-menu-check"><Check aria-hidden="true" /></DropdownMenu.ItemIndicator>
                     </DropdownMenu.RadioItem>
@@ -237,7 +265,8 @@ export function Collapse({ open, id, children, className }: { open: boolean; id?
   );
 }
 
-const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+// A single text run per reel keeps changing counters cheap, even in long tables.
+const DIGITS = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
 
 /** A formatted number whose digits roll to their new value. Screen readers get the plain text. */
 export function Roll({ text, className }: { text: string; className?: string }) {
@@ -253,7 +282,7 @@ export function Roll({ text, className }: { text: string; className?: string }) 
           return (
             <span key={place} className="g-digit" style={{ "--d": Number(c), "--n": i } as CSSProperties}>
               <span className="g-digit-size">{c}</span>
-              <span className="g-digit-strip">{DIGITS.map((d) => <span key={d}>{d}</span>)}</span>
+              <span className="g-digit-strip">{DIGITS}</span>
             </span>
           );
         })}
@@ -299,10 +328,10 @@ export function Trust({ quality, hint, compact }: { quality: Quality; hint?: str
       <TooltipTrigger asChild>
         <span className="g-trust" data-quality={quality}>
           <span className="g-trust-glyph" style={{ "--level": `${FILL[quality]}%` } as CSSProperties} aria-hidden="true" />
-          <span className={cn(compact && "sr-only")}>{quality}</span>
+          <span className={cn(compact && "sr-only")}>{tr(quality)}</span>
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-64" sideOffset={6}>{compact && `${quality}. `}{hint ?? QUALITY_HELP[quality]}</TooltipContent>
+      <TooltipContent className="max-w-64" sideOffset={6}>{compact && `${tr(quality)}. `}{hint ?? QUALITY_HELP[quality]}</TooltipContent>
     </Tooltip>
   );
 }
@@ -328,6 +357,7 @@ export function Section({ title, note, action, children, className, flush }: {
 }) {
   return (
     <section className={cn("g-sheet", flush && "is-flush", className)} data-lit>
+      <span className="g-sheet-light" aria-hidden="true" />
       {(title || action) && (
         <header>
           <div className="min-w-0">
@@ -342,62 +372,81 @@ export function Section({ title, note, action, children, className, flush }: {
   );
 }
 
-/**
- * Scrolls its content natively, with a thin bar that floats over the edge: it takes no width from the content, and
- * grows when the pointer comes near.
- */
-export function Scroller({ children, className, sideways = false, ...view }: { sideways?: boolean } & ComponentProps<typeof ScrollArea.Viewport>) {
-  return (
-    <ScrollArea.Root type="auto" className={cn("g-scroll", className)}>
-      <ScrollArea.Viewport {...view} className="g-scroll-view">{children}</ScrollArea.Viewport>
-      <ScrollArea.Scrollbar orientation="vertical" className="g-scroll-bar"><ScrollArea.Thumb className="g-scroll-thumb" /></ScrollArea.Scrollbar>
-      {sideways && <ScrollArea.Scrollbar orientation="horizontal" className="g-scroll-bar"><ScrollArea.Thumb className="g-scroll-thumb" /></ScrollArea.Scrollbar>}
-    </ScrollArea.Root>
-  );
+// A fixed paint surface lets rows of different heights share a transform-only transition.
+const ROW_LIGHT_HEIGHT = 16;
+
+function placeRowLight(el: HTMLElement, row: HTMLElement, slide: boolean) {
+  const top = row.offsetTop;
+  const height = row.offsetHeight;
+  el.dataset.on = "true";
+  el.dataset.jump = String(!slide);
+  el.style.transform = `translateY(${top}px) scaleY(${height / ROW_LIGHT_HEIGHT})`;
 }
 
 /** Table frame with one highlight that slides from row to row under the pointer or keyboard focus. */
-export function TableFrame({ children, label, className }: { children: ReactNode; label: string; className?: string }) {
+export function TableFrame({ children, label, className, pageScroll = false }: {
+  children: ReactNode; label: string; className?: string; pageScroll?: boolean;
+}) {
   const light = useRef<HTMLSpanElement>(null);
-  const pointer = useRef("");
-  /** Notes where the pointer is, and tells whether it moved since the last time. */
+  const currentRow = useRef<HTMLElement | null>(null);
+  // Reflow can resize the row under a stationary pointer without firing pointerover.
+  useLayoutEffect(() => {
+    const el = light.current;
+    const table = el?.parentElement;
+    if (!el || !table) return;
+    const observer = new ResizeObserver(() => {
+      const row = currentRow.current;
+      if (!row) return;
+      if (table.contains(row)) placeRowLight(el, row, false);
+      else {
+        currentRow.current = null;
+        el.dataset.on = "false";
+      }
+    });
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
+  const pointer = useRef({ x: NaN, y: NaN });
   const moved = (e: PointerEvent) => {
-    const before = pointer.current;
-    pointer.current = `${e.clientX},${e.clientY}`;
-    return pointer.current !== before;
+    const last = pointer.current;
+    if (last.x === e.clientX && last.y === e.clientY) return false;
+    last.x = e.clientX;
+    last.y = e.clientY;
+    return true;
+  };
+  const leave = () => {
+    currentRow.current = null;
+    if (light.current) light.current.dataset.on = "false";
   };
   const follow = (target: EventTarget, slide: boolean) => {
     const el = light.current;
     const row = target instanceof Element ? target.closest<HTMLElement>("tbody tr") : null;
-    if (!el || !row) return;
-    const wasOn = el.dataset.on === "true";
-    el.dataset.on = "true";
-    el.dataset.jump = String(!wasOn || !slide);
-    el.style.transform = `translateY(${row.offsetTop}px)`;
-    el.style.height = `${row.offsetHeight}px`;
+    if (!el || row === currentRow.current) return;
+    if (!row) return leave();
+    const wasOn = currentRow.current !== null;
+    currentRow.current = row;
+    placeRowLight(el, row, wasOn && slide);
   };
-  const leave = () => {
-    if (light.current) light.current.dataset.on = "false";
-  };
-  return (
-    <Scroller sideways className={cn("g-table-frame", className)} role="region" aria-label={label} tabIndex={0}>
-      <div
-        className="g-table-inner"
-        // While scrolling, rows pass under a resting pointer. Sliding after them would leave the light between two rows.
-        onPointerOver={(e) => follow(e.target, moved(e))}
-        onPointerMove={moved}
-        onPointerLeave={leave}
-        onFocus={(e) => follow(e.target, true)}
-        onBlur={leave}
-      >
-        <span ref={light} className="g-row-light" aria-hidden="true" />
-        {children}
-      </div>
-    </Scroller>
+  const region = { className: cn("g-table-frame", className), role: "region", "aria-label": label, tabIndex: 0 };
+  const content = (
+    <div
+      className="g-table-inner"
+      // Rows can pass under a resting pointer. Do not animate the light across them.
+      onPointerOver={(e) => follow(e.target, moved(e))}
+      onPointerMove={moved}
+      onPointerLeave={leave}
+      onFocus={(e) => follow(e.target, true)}
+      onBlur={leave}
+    >
+      <span ref={light} className="g-row-light" aria-hidden="true" style={{ height: ROW_LIGHT_HEIGHT }} />
+      {children}
+    </div>
   );
+  // A table that always fits the page can pin its headings to the window.
+  return pageScroll ? <div {...region}>{content}</div> : <Scroller sideways {...region}>{content}</Scroller>;
 }
 
-export function Loading({ label = "Loading" }: { label?: string }) {
+export function Loading({ label = tr("Loading") }: { label?: string }) {
   return (
     <div className="g-loading" role="status">
       <span className="g-loading-tube" aria-hidden="true"><span /></span>
@@ -407,7 +456,7 @@ export function Loading({ label = "Loading" }: { label?: string }) {
 }
 
 export function Problem({ error, className }: { error: unknown; className?: string }) {
-  return <p role="alert" className={cn("g-problem", className)}>Could not load data: {errorMessage(error)}</p>;
+  return <p role="alert" className={cn("g-problem", className)}>{tr("Could not load data:")} {errorMessage(error)}</p>;
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -429,6 +478,6 @@ export function Fact({ label, children, className }: { label: ReactNode; childre
 }
 
 export function ModelId({ model, mixed, className }: { model: string | null | undefined; mixed?: boolean; className?: string }) {
-  if (mixed || !model) return <span className={cn("text-muted-foreground", className)}>{mixed ? "Mixed models" : "Unknown model"}</span>;
+  if (mixed || !model) return <span className={cn("text-muted-foreground", className)}>{mixed ? tr("Mixed models") : tr("Unknown model")}</span>;
   return <span className={cn("g-model", className)}>{model}</span>;
 }

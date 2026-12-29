@@ -1,7 +1,10 @@
+import { chinese, tr } from "@/lib/language";
+import { PAGE_SIZE, Pagination } from "../pagination";
+import { Family } from "../timeline";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, GitFork, Users, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ChevronDown, GitFork, Users, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useId, useRef, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PartialMark, PROVIDER_META } from "@/components/common";
 import { useTimezone } from "@/hooks/useTimezone";
 import { api } from "@/lib/api";
@@ -11,7 +14,12 @@ import type { SessionDetail, SessionSummary, TurnDetail } from "@/lib/types";
 import { useFlip } from "../motion";
 import { Button, Collapse, Dot, Empty, Fact, Loading, ModelId, PageHead, Pane, Problem, Roll, Scroller, Section, Swap, TableFrame, Toggle, Trust } from "../ui";
 
-const PAGE_SIZE = 25;
+// Only switch layouts at the breakpoint. A window resize within one layout needs no React render.
+const halfWindow = window.matchMedia("(max-width: 999px)");
+function subscribeWidth(change: () => void) {
+  halfWindow.addEventListener("change", change);
+  return () => halfWindow.removeEventListener("change", change);
+}
 
 function SortHead({ label, value, sort, onSort, numeric }: { label: string; value: string; sort: string; onSort: (v: string) => void; numeric?: boolean }) {
   const on = sort === value;
@@ -22,40 +30,63 @@ function SortHead({ label, value, sort, onSort, numeric }: { label: string; valu
   );
 }
 
-function SessionRow({ s, tz, onOpen }: { s: SessionSummary; tz: string; onOpen: () => void }) {
+const SessionRow = memo(function SessionRow({ s, tz, onOpen, relative, compact }: {
+  s: SessionSummary; tz: string; onOpen: (key: string) => void; relative: string; compact: boolean;
+}) {
+  const open = () => onOpen(s.session_key);
+  const client = [s.originator ?? PROVIDER_META[s.provider].label, s.client_version].filter(Boolean).join(" ");
+  const requests = <>{fmtInt(s.tokens.requests)}{s.pending_facts > 0 && <span className="text-partial" title={tr("Records pending verification")}> +{s.pending_facts}</span>}</>;
+  const models = s.models.length === 0 ? <span className="text-muted-foreground">—</span> : <>
+    {s.models.slice(0, 3).map(m => <span key={m} className="g-model block truncate" title={m}>{m}</span>)}
+    {s.models.length > 3 && <span className="text-muted-foreground">{tr("and")} {s.models.length - 3} {tr("more")}</span>}
+  </>;
   return (
-    <tr data-flip={s.session_key} className="is-open" onClick={onOpen}>
+    <tr data-flip={s.session_key} className="is-open" onClick={open}>
       <td>
-        <button type="button" className="g-row-open" data-press onClick={(e) => { e.stopPropagation(); onOpen(); }}>
+        <button type="button" className="g-row-open" data-press onClick={(e) => { e.stopPropagation(); open(); }}>
           <Dot provider={s.provider} />
-          <span className="truncate">{s.project_name ?? "Unknown project"}</span>
+          <span className="truncate" title={s.project_name ?? undefined}>{s.project_name ?? tr("Unknown project")}</span>
         </button>
         <span className="g-row-meta">
-          {s.is_subagent && <span>{s.agent_role ?? "subagent"}</span>}
-          {s.children > 0 && <span title="Subagents"><Users aria-hidden="true" />{s.children}<span className="sr-only"> subagents</span></span>}
-          {s.forked_from && <span title="Forked session"><GitFork aria-hidden="true" /><span className="sr-only">Forked</span></span>}
+          {s.is_subagent && <span className="truncate" title={s.agent_role ?? undefined}>{s.agent_role ?? "subagent"}</span>}
+          {s.children > 0 && <span title={tr("Subagents")}><Users aria-hidden="true" />{s.children}<span className="sr-only"> {tr("subagents")}</span></span>}
+          {s.forked_from && <span title={tr("Forked session")}><GitFork aria-hidden="true" /><span className="sr-only">{tr("Forked")}</span></span>}
           <span>{shortKey(s.session_key)}</span>
-          <span>{s.originator ?? PROVIDER_META[s.provider].label}{s.client_version && ` ${s.client_version}`}</span>
+          <span className="truncate" title={client}>{client}</span>
         </span>
+        {compact && <span className="g-session-models"><span className="sr-only">{tr("Models")} </span>{models}</span>}
       </td>
-      <td className="max-w-60">
-        {s.models.length === 0 ? <span className="text-muted-foreground">—</span> : s.models.slice(0, 3).map((m) => <span key={m} className="g-model block truncate" title={m}>{m}</span>)}
-        {s.models.length > 3 && <span className="text-muted-foreground">and {s.models.length - 3} more</span>}
+      {!compact && <td className="max-w-60">{models}</td>}
+      <td className="whitespace-nowrap">
+        {relative}<span className="g-row-meta">{fmtDateTime(s.last_event_at, tz)}</span>
+        {compact && <span className="g-session-secondary">{tr("Turns")} {fmtInt(s.turns)}</span>}
       </td>
-      <td className="whitespace-nowrap">{fmtRelative(s.last_event_at)}<span className="g-row-meta">{fmtDateTime(s.last_event_at, tz)}</span></td>
-      <td className="is-num">{fmtInt(s.turns)}</td>
-      <td className="is-num is-strong">{fmtTokens(s.tokens.processed_total)}<PartialMark agg={s.tokens} field="processed_total" /></td>
-      <td className="is-num">{fmtTokens(s.tokens.output)}</td>
-      <td className="is-num">{fmtPct(s.tokens.cache_hit_rate)}</td>
-      <td className="is-num">{fmtInt(s.tokens.requests)}{s.pending_facts > 0 && <span className="text-partial" title="Records pending verification"> +{s.pending_facts}</span>}</td>
+      {!compact && <td className="is-num">{fmtInt(s.turns)}</td>}
+      <td className="is-num is-strong">
+        {fmtTokens(s.tokens.processed_total)}<PartialMark agg={s.tokens} field="processed_total" />
+        {compact && <span className="g-session-secondary">{tr("Cache hit")} {fmtPct(s.tokens.cache_hit_rate)}</span>}
+      </td>
+      <td className="is-num">
+        {fmtTokens(s.tokens.output)}
+        {compact && <span className="g-session-secondary">{tr("Requests")} {requests}</span>}
+      </td>
+      {!compact && <><td className="is-num">{fmtPct(s.tokens.cache_hit_rate)}</td><td className="is-num">{requests}</td></>}
     </tr>
   );
-}
+});
 
 export function SessionsView() {
+  const compact = useSyncExternalStore(subscribeWidth, () => halfWindow.matches);
   const { filters } = useFilters();
   const tz = useTimezone();
-  const [page, setPage] = useState(1);
+  // useFilters provides a stable object until the provider, project or model changes.
+  const [position, setPosition] = useState({ filters, page: 1 });
+  const page = position.filters === filters ? position.page : 1;
+  // The floating filter controls can be used even from the last row.
+  useLayoutEffect(() => {
+    if (position.filters !== filters) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [filters, position.filters]);
+  const setPage = (next: number) => setPosition({ filters, page: next });
   const [sort, setSort] = useState("recent");
   const [subagents, setSubagents] = useState(true);
   // The key stays while the drawer slides out, so its content does not vanish first.
@@ -65,10 +96,20 @@ export function SessionsView() {
   const openedFrom = useRef<string | null>(null);
   const params = { ...filters, sort, page, page_size: PAGE_SIZE, include_subagents: subagents };
   const q = useQuery({ queryKey: ["sessions", params], queryFn: () => api.sessions(params), placeholderData: keepPreviousData });
-  const pages = q.data ? Math.max(1, Math.ceil(q.data.total / PAGE_SIZE)) : 1;
-  const sortBy = (v: string) => { setSort(v); setPage(1); };
-  const show = (key: string) => { setSelected(key); setOpen(true); };
-  const showRow = (key: string) => { openedFrom.current = key; show(key); };
+  const start = q.data ? (q.data.page - 1) * q.data.page_size : 0;
+  const goTo = (next: number) => {
+    setPage(next);
+    body.current?.closest<HTMLElement>('[role="region"]')?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const sortBy = (v: string) => {
+    setSort(v);
+    setPage(1);
+    // Sorting is available even halfway down the list. Show the new first row.
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const show = useCallback((key: string) => { setSelected(key); setOpen(true); }, []);
+  const showRow = useCallback((key: string) => { openedFrom.current = key; show(key); }, [show]);
   // Focus goes back to the row that was opened, also after moving on to a parent or subagent in the drawer.
   const refocus = () => {
     const row = Array.from(body.current?.rows ?? []).find((r) => r.dataset.flip === openedFrom.current);
@@ -78,39 +119,37 @@ export function SessionsView() {
 
   return (
     <>
-      <PageHead title="Sessions" actions={<Toggle label="Show subagents" checked={subagents} onCheckedChange={(v) => { setSubagents(v); setPage(1); }} />}>
-        Totals of a session never include the usage of its subagents
+      <PageHead title={tr("Sessions")} actions={<>
+        {q.data && <span className="g-session-range" aria-live="polite" aria-busy={q.isPlaceholderData}>
+          {q.data.items.length > 0 && <><strong>{fmtInt(start + 1)}–{fmtInt(start + q.data.items.length)}</strong> / </>}{fmtInt(q.data.total)}
+        </span>}
+        <Toggle label={tr("Show subagents")} checked={subagents} onCheckedChange={(v) => { setSubagents(v); setPage(1); }} />
+      </>}>
+        {tr("Totals of a session never include the usage of its subagents")}
       </PageHead>
       <Section className="is-page" flush>
-        {q.isLoading && <Loading label="Loading sessions" />}
+        {q.isLoading && <Loading label={tr("Loading sessions")} />}
         {q.isError && <Problem error={q.error} />}
-        {q.data?.items.length === 0 && <Empty title="No sessions match these filters">Clear the project or model filter, or choose both providers.</Empty>}
+        {q.data?.items.length === 0 && <Empty title={tr("No sessions match these filters")}>{tr("Clear the project or model filter, or choose both providers.")}</Empty>}
         {q.data && q.data.items.length > 0 && (
-          <TableFrame label="Sessions">
-            <table className="g-table is-sessions min-w-[940px]" data-stale={q.isPlaceholderData}>
+          <TableFrame pageScroll className={compact ? "g-session-list is-grouped" : "g-session-list"} label={tr("Sessions")}>
+            <table className="g-table is-sessions" data-stale={q.isPlaceholderData}>
               <thead>
                 <tr>
-                  <th>Session</th><th>Models</th>
-                  <SortHead label="Last activity" value="recent" sort={sort} onSort={sortBy} />
-                  <th className="is-num">Turns</th>
-                  <SortHead label="Processed" value="tokens" sort={sort} onSort={sortBy} numeric />
-                  <SortHead label="Output" value="output" sort={sort} onSort={sortBy} numeric />
-                  <th className="is-num">Cache hit</th><th className="is-num">Requests</th>
+                  <th>{tr("Session")}</th>{!compact && <th>{tr("Models")}</th>}
+                  <SortHead label={tr("Last activity")} value="recent" sort={sort} onSort={sortBy} />
+                  {!compact && <th className="is-num">{tr("Turns")}</th>}
+                  <SortHead label={tr("Processed")} value="tokens" sort={sort} onSort={sortBy} numeric />
+                  <SortHead label={tr("Output")} value="output" sort={sort} onSort={sortBy} numeric />
+                  {!compact && <><th className="is-num">{tr("Cache hit")}</th><th className="is-num">{tr("Requests")}</th></>}
                 </tr>
               </thead>
-              <tbody ref={body}>{q.data.items.map((s) => <SessionRow key={s.session_key} s={s} tz={tz} onOpen={() => showRow(s.session_key)} />)}</tbody>
+              <tbody ref={body}>{q.data.items.map((s) => <SessionRow key={s.session_key} s={s} tz={tz} onOpen={showRow} compact={compact} relative={fmtRelative(s.last_event_at)} />)}</tbody>
             </table>
           </TableFrame>
         )}
-        {q.data && (
-          <div className="g-pager">
-            <span>{fmtInt(q.data.total)} sessions, page <Roll text={String(page)} /> of {pages}</span>
-            <span>
-              <Button aria-label="Previous page" className="is-icon" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft aria-hidden="true" /></Button>
-              <Button aria-label="Next page" className="is-icon" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}><ChevronRight aria-hidden="true" /></Button>
-            </span>
-          </div>
-        )}
+        {q.data && <Pagination className="g-session-pages" label={chinese ? "会话分页" : "Session pages"}
+          page={page} count={q.data.total} onChange={goTo} />}
       </Section>
       <SessionDrawer sessionKey={selected} open={open} onClose={() => setOpen(false)} onClosed={refocus} onOpen={show} tz={tz} />
     </>
@@ -118,7 +157,7 @@ export function SessionsView() {
 }
 
 function SessionDrawer({ sessionKey, open, onClose, onClosed, onOpen, tz }: { sessionKey: string | null; open: boolean; onClose: () => void; onClosed: () => void; onOpen: (k: string) => void; tz: string }) {
-  const q = useQuery({ queryKey: ["session", sessionKey], queryFn: () => api.session(sessionKey as string), enabled: sessionKey !== null });
+  const q = useQuery({ queryKey: ["session", sessionKey], queryFn: () => api.session(sessionKey as string), enabled: open && sessionKey !== null });
   const d = q.data;
   return (
     <Dialog.Root open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -128,13 +167,13 @@ function SessionDrawer({ sessionKey, open, onClose, onClosed, onOpen, tz }: { se
           <Pane kind="drawer" />
           <header>
             <div className="min-w-0">
-              <Dialog.Title>{d && <Dot provider={d.session.provider} />}{d?.session.project_name ?? (d ? "Unknown project" : "Session")}</Dialog.Title>
+              <Dialog.Title>{d && <Dot provider={d.session.provider} />}{d?.session.project_name ?? (d ? tr("Unknown project") : tr("Session"))}</Dialog.Title>
               <Dialog.Description className="g-path">{sessionKey}</Dialog.Description>
             </div>
-            <Dialog.Close asChild><Button aria-label="Close" className="is-icon"><X aria-hidden="true" /></Button></Dialog.Close>
+            <Dialog.Close asChild><Button aria-label={tr("Close")} className="is-icon"><X aria-hidden="true" /></Button></Dialog.Close>
           </header>
-          <Scroller className="g-drawer-body" tabIndex={0} aria-label="Session details" role="region">
-            {q.isLoading && <Loading label="Loading session" />}
+          <Scroller className="g-drawer-body" tabIndex={0} aria-label={tr("Session details")} role="region">
+            {q.isLoading && <Loading label={tr("Loading session")} />}
             {q.isError && <Problem error={q.error} />}
             {d && <div key={sessionKey} className="g-stack g-enter"><SessionBody d={d} tz={tz} onOpen={onOpen} /></div>}
           </Scroller>
@@ -149,37 +188,40 @@ function SessionBody({ d, tz, onOpen }: { d: SessionDetail; tz: string; onOpen: 
     <>
       {d.parent && (
         <Button variant="quiet" className="self-start" disabled={!d.parent.known} onClick={() => onOpen(d.parent!.session_key)}>
-          <ArrowLeft aria-hidden="true" />Parent session {shortKey(d.parent.session_key)}{!d.parent.known && " (not in local logs)"}
+          <ArrowLeft aria-hidden="true" />{tr("Parent session")} {shortKey(d.parent.session_key)}{!d.parent.known && " (not in local logs)"}
         </Button>
       )}
       <dl className="g-facts is-large">
-        <Fact label="Processed"><Roll text={fmtTokens(d.tokens.processed_total)} /></Fact>
-        <Fact label="Output"><Roll text={fmtTokens(d.tokens.output)} /></Fact>
-        <Fact label="Cache hit"><Roll text={fmtPct(d.tokens.cache_hit_rate)} /></Fact>
-        <Fact label="Requests"><Roll text={fmtInt(d.tokens.requests)} /></Fact>
+        <Fact label={tr("Processed")}><Roll text={fmtTokens(d.tokens.processed_total)} /></Fact>
+        <Fact label={tr("Output")}><Roll text={fmtTokens(d.tokens.output)} /></Fact>
+        <Fact label={tr("Cache hit")}><Roll text={fmtPct(d.tokens.cache_hit_rate)} /></Fact>
+        <Fact label={tr("Requests")}><Roll text={fmtInt(d.tokens.requests)} /></Fact>
       </dl>
       <dl className="g-facts">
-        <Fact label="Client">{d.session.originator ?? "—"} {d.session.client_version}</Fact>
-        <Fact label="Started">{fmtDateTime(d.session.started_at, tz)}</Fact>
-        <Fact label="Last activity">{fmtDateTime(d.session.last_event_at, tz)}</Fact>
-        <Fact label="Coverage">{d.session.coverage}</Fact>
-        <Fact label="Role">{d.session.is_subagent ? d.session.agent_role ?? "subagent" : "main session"}</Fact>
-        <Fact label="Forked from">{d.session.forked_from ? shortKey(d.session.forked_from) : "—"}</Fact>
+        <Fact label={tr("Client")}>{d.session.originator ?? "—"} {d.session.client_version}</Fact>
+        <Fact label={tr("Started")}>{fmtDateTime(d.session.started_at, tz)}</Fact>
+        <Fact label={tr("Last activity")}>{fmtDateTime(d.session.last_event_at, tz)}</Fact>
+        <Fact label={tr("Coverage")}>{d.session.coverage}</Fact>
+        <Fact label={tr("Role")}>{d.session.is_subagent ? d.session.agent_role ?? "subagent" : "main session"}</Fact>
+        <Fact label={tr("Forked from")}>{d.session.forked_from ? shortKey(d.session.forked_from) : "—"}</Fact>
       </dl>
       <section>
-        <h3>Models in this session</h3>
+        <Family id={d.session.session_key} open={onOpen} />
+      </section>
+      <section>
+        <h3>{tr("Models in this session")}</h3>
         <ul className="g-list">
           {d.by_model.map((m) => (
             <li key={`${m.model}|${m.effort}|${m.speed}`}>
               <div><ModelId model={m.model} /><p>{[m.effort && `${m.effort} effort`, m.speed && `${m.speed} speed`].filter(Boolean).join(", ") || "Effort and speed unknown"}</p></div>
-              <span className="num text-right">{fmtTokens(m.tokens.processed_total)}<p>{fmtTokens(m.tokens.output)} out, {fmtInt(m.tokens.requests)} requests</p></span>
+              <span className="num text-right">{fmtTokens(m.tokens.processed_total)}<p>{fmtTokens(m.tokens.output)} out, {fmtInt(m.tokens.requests)} {tr("requests")}</p></span>
             </li>
           ))}
         </ul>
       </section>
       {d.children.length > 0 && (
         <section>
-          <h3>Subagents <span className="text-muted-foreground">{d.children.length}, counted separately</span></h3>
+          <h3>{tr("Subagents")} <span className="text-muted-foreground">{d.children.length}, counted separately</span></h3>
           <ul className="g-list is-links">
             {d.children.map((c) => (
               <li key={c.session_key}>
@@ -193,11 +235,11 @@ function SessionBody({ d, tz, onOpen }: { d: SessionDetail; tz: string; onOpen: 
         </section>
       )}
       <section>
-        <h3>Turns <span className="text-muted-foreground">{d.turns.length}</span></h3>
+        <h3>{tr("Turns")} <span className="text-muted-foreground">{d.turns.length}</span></h3>
         <ul className="g-turn-list">{d.turns.map((t) => <TurnRow key={t.turn_key} t={t} tz={tz} />)}</ul>
       </section>
       {d.pending.length > 0 && (
-        <p className="g-quiet">{d.pending.length} record(s) are pending verification, for example because a cumulative counter decreased. They are left out of the totals.</p>
+        <p className="g-quiet">{d.pending.length} {tr("record(s) are pending verification, for example because a cumulative counter decreased. They are left out of the totals.")}</p>
       )}
     </>
   );
@@ -219,7 +261,7 @@ function TurnRow({ t, tz }: { t: TurnDetail; tz: string }) {
             {t.effort && <span className="text-muted-foreground">{t.effort}</span>}
           </span>
           <span className="text-muted-foreground">
-            {fmtTokens(t.tokens.output)} out of {fmtTokens(t.tokens.processed_total)} processed, {fmtInt(t.tokens.requests)} requests
+            {fmtTokens(t.tokens.output)} out of {fmtTokens(t.tokens.processed_total)} {tr("processed,")} {fmtInt(t.tokens.requests)} {tr("requests")}
             {t.duration_ms !== null && `, ${fmtMs(t.duration_ms)}`}{t.ttft_ms !== null && `, first token ${fmtMs(t.ttft_ms)}`}
           </span>
         </span>
@@ -233,9 +275,9 @@ function TurnRow({ t, tz }: { t: TurnDetail; tz: string }) {
           {req.isLoading && <Loading />}
           {req.isError && <Problem error={req.error} />}
           {req.data && (
-            <div className="g-enter overflow-x-auto" role="region" aria-label="Requests in this turn" tabIndex={0}>
+            <div className="g-enter overflow-x-auto" role="region" aria-label={tr("Requests in this turn")} tabIndex={0}>
               <table className="g-table is-small min-w-[560px]">
-                <thead><tr><th>Time</th><th>Model</th><th className="is-num">Input</th><th className="is-num">Cache read</th><th className="is-num">Output</th><th className="is-num">Reasoning</th><th>Quality</th></tr></thead>
+                <thead><tr><th>{tr("Time")}</th><th>{tr("Model")}</th><th className="is-num">{tr("Input")}</th><th className="is-num">{tr("Cache read")}</th><th className="is-num">{tr("Output")}</th><th className="is-num">{tr("Reasoning")}</th><th>{tr("Quality")}</th></tr></thead>
                 <tbody>
                   {req.data.items.map((r) => (
                     <tr key={r.fact_key} data-inactive={r.status !== "active"}>
@@ -252,7 +294,7 @@ function TurnRow({ t, tz }: { t: TurnDetail; tz: string }) {
           )}
           {t.tps.value !== null && (
             <p className="g-quiet">
-              {t.tps.method === "codex.task_duration" ? "Measured task duration" : "Estimated from line timestamps"}:{" "}
+              {t.tps.method === "codex.task_duration" ? tr("Measured task duration") : tr("Estimated from line timestamps")}:{" "}
               <Swap id="formula">{fmtTokens(t.tokens.output)} ÷ {fmtDuration(t.tps.seconds)} = {fmtTps(t.tps.value)} tok/s</Swap>
             </p>
           )}

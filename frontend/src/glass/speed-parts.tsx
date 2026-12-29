@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { memo, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useSpring } from "@/hooks/useSpring";
 import { fmtTps } from "@/lib/format";
@@ -15,7 +16,7 @@ const FRAME = 1000 / 60 - 3;
 const SHADES = 4;
 
 interface StreamProps {
-  /** Tokens per second, or null when there is no measured or estimated speed. */
+  /** Estimated live or measured final token rate. */
   rate: number | null;
   color: string;
   /** Sends a light along the empty rails while the first token is awaited. */
@@ -164,7 +165,7 @@ export const TokenStream = memo(function TokenStream({ rate, color, waiting, mov
 /* ---------- Gate ---------- */
 
 export type Reading =
-  /** Tokens per second, measured or estimated. */
+  /** Tokens per second. */
   | { kind: "speed"; value: number }
   /** Seconds since the request, while there is no speed yet. */
   | { kind: "wait"; value: number }
@@ -208,7 +209,7 @@ export function GateFact({ label, value, unit, pending, trust }: { label: string
       <dt>{label}</dt>
       <dd>
         {pending
-          ? <><span className="sr-only">Not measured yet</span><i className="g-pending" aria-hidden="true" /></>
+          ? <><span className="sr-only">{tr("Not measured yet")}</span><i className="g-pending" aria-hidden="true" /></>
           : <><Swap id={value}><strong>{value}</strong>{unit && value !== "N/A" && <span>{unit}</span>}</Swap>{trust}</>}
       </dd>
     </div>

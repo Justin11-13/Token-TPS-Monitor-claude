@@ -7,7 +7,7 @@ interface ThemeCtx {
   toggle: () => void;
 }
 
-const Ctx = createContext<ThemeCtx>({ theme: "light", toggle: () => {} });
+const Ctx = createContext<ThemeCtx>({ theme: "dark", toggle: () => {} });
 const KEY = "aium.theme";
 
 function readStored(): Theme {
@@ -17,11 +17,15 @@ function readStored(): Theme {
   } catch {
     /* storage unavailable */
   }
-  return "light";
+  return "dark";
 }
 
+// Apply the saved palette before the first React tree inherits its text colour.
+const initialTheme = readStored();
+document.documentElement.classList.toggle("dark", initialTheme === "dark");
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(readStored);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     try {

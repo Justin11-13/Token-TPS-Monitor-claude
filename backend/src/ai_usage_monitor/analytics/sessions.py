@@ -228,6 +228,11 @@ def session_detail(conn: sqlite3.Connection, session_key: str, turn_limit: int =
 def turn_requests(conn: sqlite3.Connection, turn_key: str, limit: int = 500) -> list[dict[str, Any]]:
     return [
         {
+            "request_start": iso(r["request_start"]),
+            "first_output": iso(r["first_output"]),
+            "timing_quality": r["timing_quality"],
+            "attempt": r["attempt"],
+            "includes_retries": r["includes_retries"],
             "fact_key": r["fact_key"],
             "request_key": r["request_key"],
             "ts": iso(r["ts"]),
@@ -247,5 +252,10 @@ def turn_requests(conn: sqlite3.Connection, turn_key: str, limit: int = 500) -> 
             "source_kind": r["source_kind"],
             "note": r["note"],
         }
-        for r in conn.execute("SELECT * FROM token_usage WHERE turn_key = ? ORDER BY ts, id LIMIT ?", (turn_key, limit))
+        for r in conn.execute(
+            """SELECT u.*, r.started_at AS request_start, r.first_output_at AS first_output,
+                      r.timing_quality, r.attempt, r.includes_retries
+               FROM token_usage u LEFT JOIN requests r ON r.request_key=u.request_key
+               WHERE u.turn_key = ? ORDER BY u.ts, u.id LIMIT ?""", (turn_key, limit)
+        )
     ]

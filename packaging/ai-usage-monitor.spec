@@ -25,6 +25,7 @@ numbers += (0,) * (4 - len(numbers))
 
 # The layout inside the bundle mirrors the repository; see ai_usage_monitor/bundle.py.
 datas = [
+    (str(PACKAGE / "services" / "aa_public"), "ai_usage_monitor/services/aa_public"),
     (str(DIST), "frontend/dist"),
     (str(REPO / "scripts" / "login.bat"), "scripts"),
     (str(PACKAGE / "repositories" / "schema.sql"), "ai_usage_monitor/repositories"),

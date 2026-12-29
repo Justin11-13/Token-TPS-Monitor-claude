@@ -126,6 +126,7 @@ html {
 }
 
 html body {
+  color: var(--foreground);
   font-family: var(--type);
   font-feature-settings: normal;
   font-size: 14px;

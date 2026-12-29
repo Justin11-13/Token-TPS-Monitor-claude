@@ -1,8 +1,9 @@
+import { tr } from "@/lib/language";
 import type { SymbolsProps } from "recharts";
 import type { BenchmarkGroup, ProviderId, Quality } from "@/lib/types";
 
 type SymbolType = NonNullable<SymbolsProps["type"]>;
-const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "Unknown"];
+const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", tr("Unknown")];
 const EFFORT_SYMBOL: Record<string, { type: SymbolType; hollow?: boolean }> = {
   minimal: { type: "wye" },
   low: { type: "star" },
@@ -44,16 +45,21 @@ export interface ModelSeries {
 export const MIN_OPTIONS = [1, 3, 5, 10, 20];
 
 export const METRIC_LABEL: Record<string, string> = {
-  generation: "Generation TPS",
-  request: "Request TPS",
-  end_to_end: "End-to-End TPS",
+  generation: tr("Generation TPS"),
+  request: tr("Request TPS"),
+  end_to_end: tr("End-to-End TPS"),
 };
 
-/** One line per model, one point per effort: median TPS vs median output size of the samples. */
+// One line per model and task. Connecting a copy task to a writing task suggests a
+// change in effort even when both samples used the exact same setting.
+function seriesKey(g: BenchmarkGroup) {
+  const task = g.method?.endsWith(".quick.speedtest") ? " · Quick" : g.method?.endsWith(".speedtest") ? " · Standard" : "";
+  return `${g.provider}|${g.model}${task}`;
+}
 export function comparisonSeries(groups: BenchmarkGroup[], minSamples: number) {
   const byModel = new Map<string, ModelSeries>();
   const models = Array.from(
-    new Set(groups.filter((g) => g.model && !g.model_mixed).map((g) => `${g.provider}|${g.model}`)),
+    new Set(groups.filter((g) => g.model && !g.model_mixed).map(seriesKey)),
   ).sort((a, b) => a.split("|")[1].localeCompare(b.split("|")[1]));
   models.forEach((key) => {
     const [provider, model] = key.split("|");
@@ -62,7 +68,7 @@ export function comparisonSeries(groups: BenchmarkGroup[], minSamples: number) {
   const efforts = new Set<string>();
   for (const g of groups) {
     if (!g.model || g.model_mixed) continue;
-    const s = byModel.get(`${g.provider}|${g.model}`);
+    const s = byModel.get(seriesKey(g));
     if (!s) continue;
     const effort = g.effort ?? "Unknown";
     if (g.tps.median === null || g.output_tokens_median === null || g.samples < minSamples) continue;

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,7 +18,7 @@ from ai_usage_monitor.config import AppConfig
 from ai_usage_monitor.repositories.db import connect
 from ai_usage_monitor.services.intelligence_suite import QUESTIONS
 from ai_usage_monitor.services.runtime import Runtime
-from ai_usage_monitor.services.speedtest import CliInfo
+from ai_usage_monitor.services.speedtest import CliInfo, SpeedTestError
 
 from .conftest import SECRET, copy_golden, make_roots
 
@@ -157,14 +159,36 @@ def test_own_tests_are_not_real_tasks(client: TestClient, prefix: str) -> None:
     assert "gpt-test-sol" not in {g["model"] for g in after} and after
 
 
+def test_question_library(client: TestClient) -> None:
+    items = client.get("/api/v1/library").json()
+    assert len(items) == len({q["id"] for q in items}) == 360
+    assert all(set(q) == {"id", "title", "category", "body", "suites"} and q["body"] for q in items)
+    for name, count in (("standard", 24), ("advanced", 60), ("professional", 120), ("full", 300)):
+        assert sum(name in q["suites"] for q in items) == count
+    assert all(("full" in q["suites"]) == q["id"].startswith("aa-") for q in items)
+
+
 def test_intelligence_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     service = client.app.state.runtime.intelligence  # type: ignore[attr-defined]
     header = {"x-aium-client": "dashboard"}
     fake = str(Path(__file__).with_name("fake_cli.py"))
     monkeypatch.setattr(service, "discover", lambda p: CliInfo(p, (sys.executable, fake, p, "quiz"), "test"))
+    login = client.app.state.runtime.cli_login  # type: ignore[attr-defined]
+    login.discover = service.discover
+    login.checks = {"codex": lambda _: (True, "plan")}
+    login.entry("codex", True)
+    for name, count, version in (
+        ("standard", 24, 8), ("advanced", 60, 10), ("professional", 120, 11), ("full", 300, 12),
+        ("combined", 24, 8), ("knowledge", 12, 9), ("reasoning", 12, 7),
+    ):
+        data = client.get("/api/v1/intelligence/status", params={"suite": name}).json()
+        assert data["suite_version"] == version and len(data["questions"]) == count
+        assert "expected" not in str(data)
+    assert client.get("/api/v1/intelligence/status?suite=other").status_code == 422
+    assert client.post("/api/v1/intelligence/runs?suite=other", headers=header).status_code == 422
     monkeypatch.setattr(service, "questions", QUESTIONS[:2])
 
-    assert client.get("/api/v1/intelligence").json() == {"suite_version": 1, "min_baseline_runs": 2, "rows": []}
+    assert client.get("/api/v1/intelligence").json() == {"suite_version": 10, "min_baseline_runs": 2, "rows": []}
     idle = client.get("/api/v1/intelligence/status").json()
     assert idle["running"] is False and idle["run"] is None
     assert idle["questions"][0] == {
@@ -190,9 +214,35 @@ def test_intelligence_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     assert client.get("/api/v1/intelligence", params={"provider": "claude"}).json()["rows"] == []
     assert client.get("/api/v1/intelligence", params={"end": "2020-01-01"}).json()["rows"] == []
 
+    assert client.get("/api/v1/intelligence?suite=reasoning").json()["rows"] == []
+    assert client.get("/api/v1/intelligence?suite=knowledge").json()["rows"] == []
     run_id = started.json()["run_id"]
     assert client.post(f"/api/v1/intelligence/runs/{run_id}/cancel", headers=header).json() == {"cancelled": False}
     assert client.post("/api/v1/intelligence/runs/nonsense/cancel", headers=header).status_code == 404
+
+
+def test_simultaneous_starts_reserve_only_one_slot(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    ready = Barrier(2, timeout=5)
+
+    def discover(provider: str) -> CliInfo:
+        ready.wait()
+        return CliInfo(provider, ("stub",), "test")
+
+    def start(name: str) -> str:
+        try:
+            getattr(runtime, name).start("codex", None, None)
+        except SpeedTestError as exc:
+            return exc.category
+        return "started"
+
+    for service in (runtime.speedtest, runtime.intelligence):
+        monkeypatch.setattr(service, "discover", discover)
+        monkeypatch.setattr(service, "login_ready", lambda *_: True)
+        monkeypatch.setattr(service, "_execute", lambda *_: None)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(start, ("speedtest", "intelligence"))) == ["busy", "started"]
+    assert runtime.speedtest.running != runtime.intelligence.running
 
 
 def test_the_two_tests_do_not_run_together(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,6 +250,9 @@ def test_the_two_tests_do_not_run_together(client: TestClient, monkeypatch: pyte
     fake = str(Path(__file__).with_name("fake_cli.py"))
     for service in (runtime.intelligence, runtime.speedtest):
         monkeypatch.setattr(service, "discover", lambda p: CliInfo(p, (sys.executable, fake, p, "quiz-hang"), "test"))
+    runtime.cli_login.discover = runtime.intelligence.discover
+    runtime.cli_login.checks = {"codex": lambda _: (True, "plan")}
+    runtime.cli_login.entry("codex", True)
     header = {"x-aium-client": "dashboard"}
     run = client.post("/api/v1/intelligence/runs", json={"provider": "codex"}, headers=header).json()
     blocked = client.post("/api/v1/speedtest/runs", json={"provider": "codex"}, headers=header)
@@ -274,6 +327,42 @@ def test_exports_have_no_content_or_paths(client: TestClient) -> None:
     assert "claude-test-opus" in csv_text
 
 
+def test_speedtest_prompt_versions_and_hidden_reasoning(client: TestClient) -> None:
+    header = {"x-aium-client": "dashboard"}
+    invalid = {"provider": "codex", "profile": "other"}
+    assert client.post("/api/v1/speedtest/runs", json=invalid, headers=header).status_code == 422
+    fields = {"generation_tps": 100, "generation_quality": "Estimated", "generation_ms": 8000, "output_tokens": 800}
+    _store_speed_test(client, "old", "codex", **fields, stream_ms=8000, reasoning_tokens=360,
+                      ttft_ms=16000, answer_ttft_ms=16000, stream_tps=55)
+    _store_speed_test(client, "new", "codex", **fields, reasoning_tokens=0)
+    conn = connect(client.app.state.runtime.cfg.db_path)  # type: ignore[attr-defined]
+    conn.execute("INSERT INTO meta VALUES ('speedtest_profile:new', 'quick')")
+    conn.close()
+    rows = {r["run_id"]: r for r in client.get("/api/v1/speedtest/runs").json()["items"]}
+    assert rows["old"]["generation_tps"] is None and rows["old"]["stream_tps"] == 55
+    assert rows["new"]["profile"] == "quick" and rows["new"]["generation_tps"] == 100
+    groups = client.get("/api/v1/benchmarks?metric=generation&provider=codex").json()["groups"]
+    counts = {g["method"]: g["samples"] for g in groups}
+    assert counts["codex.quick.speedtest"] == 1 and counts["codex.speedtest"] == 0
+
+
+def test_speed_status_does_not_wait_for_claude(client: TestClient) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    runtime.speedtest.discover = runtime.cli_login.discover = lambda p: CliInfo(p, (p,), "test")
+    runtime.speedtest.login_check = lambda _: pytest.fail("duplicate Claude check")
+    calls: list[str] = []
+    def checked(_: tuple[str, ...]) -> bool:
+        calls.append("codex")
+        return True
+
+    runtime.cli_login.checks = {"codex": checked}
+    for _ in range(2):
+        result = client.get("/api/v1/speedtest/status?fast=true").json()
+        assert result["codex_login"]["signed_in"] is True
+        assert "logged_in" not in result["clis"]["claude"]
+    assert calls == ["codex"]
+
+
 def test_speedtest_over_sse(client: TestClient) -> None:
     import json
     import sys
@@ -287,7 +376,21 @@ def test_speedtest_over_sse(client: TestClient) -> None:
     headers = {"x-aium-client": "dashboard"}
     assert client.post("/api/v1/speedtest/runs", json={"provider": "gemini"}, headers=headers).status_code == 422
     assert client.post("/api/v1/speedtest/runs", json={"provider": "codex"}).status_code == 403
-    run = client.post("/api/v1/speedtest/runs", json={"provider": "codex", "effort": "low"}, headers=headers).json()
+    body = {"provider": "codex", "effort": "low", "profile": "standard"}
+    retired = {**body, "profile": "quick"}
+    assert client.post("/api/v1/speedtest/runs", json=retired, headers=headers).status_code == 422
+    runtime.cli_login.discover = runtime.speedtest.discover
+    runtime.cli_login.checks = {"codex": lambda _: pytest.fail("start must never probe sign-in")}
+    assert client.post("/api/v1/speedtest/runs", json=body, headers=headers).status_code == 422
+    for state in (None, False, True):
+        runtime.cli_login.checks = {"codex": lambda _, known=state: (known, "plan")}
+        runtime.cli_login.entry("codex", True)
+        runtime.cli_login.checks = {"codex": lambda _: pytest.fail("start must never probe sign-in")}
+        if not state:
+            assert client.post("/api/v1/speedtest/runs", json=body, headers=headers).status_code == 422
+            assert not runtime.speedtest.running
+    run = client.post("/api/v1/speedtest/runs", json=body, headers=headers).json()
+    assert run["profile"] == "standard"
     events = []
     with client.stream("GET", f"/api/v1/speedtest/runs/{run['run_id']}/events") as resp:
         assert resp.headers["content-type"].startswith("text/event-stream")
@@ -334,6 +437,45 @@ def test_restart_and_shutdown_requests(tmp_path: Path) -> None:
     runtime.stop()
     cmd = relaunch_command()
     assert cmd[0] and "-m" not in cmd[:1]
+
+
+def test_last_dashboard_close_and_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+    from types import SimpleNamespace
+
+    from ai_usage_monitor.services.lifecycle import Lifecycle
+
+    monkeypatch.setattr("ai_usage_monitor.api.app.WINDOW_CLOSE_DELAY", 0.15)
+    logs = copy_golden(tmp_path / "logs")
+    cfg = AppConfig(data_dir=tmp_path / "data", port=PORT, roots=make_roots(logs), collect=False)
+    runtime = Runtime(cfg)
+    lifecycle = Lifecycle()
+    lifecycle.attach(SimpleNamespace(should_exit=False))
+    app = create_app(runtime, EventHub(), extra_hosts=("testserver",), lifecycle=lifecycle)
+    headers = {"origin": f"http://127.0.0.1:{PORT}"}
+    url = "/api/v1/events"
+    try:
+        with TestClient(app) as c:
+            with c.websocket_connect(url) as probe:
+                assert probe.receive_json()["type"] == "hello"
+            time.sleep(0.25)
+            assert lifecycle.action is None
+            with c.websocket_connect(url, headers=headers) as first:
+                first.receive_json()
+                with c.websocket_connect(url, headers=headers) as second:
+                    second.receive_json()
+                time.sleep(0.25)
+                assert lifecycle.action is None
+            with c.websocket_connect(url, headers=headers) as refreshed:
+                refreshed.receive_json()
+                time.sleep(0.25)
+                assert lifecycle.action is None
+            deadline = time.monotonic() + 2
+            while lifecycle.action is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert lifecycle.action == "shutdown"
+    finally:
+        runtime.stop()
 
 
 def test_invalid_query_parameters(client: TestClient) -> None:
@@ -387,3 +529,18 @@ def test_session_sort_and_recent_page_totals_match(client: TestClient) -> None:
         assert values == sorted(values, reverse=True)
     filtered = client.get("/api/v1/sessions?provider=claude&page_size=2&page=2").json()
     assert all(item["provider"] == "claude" and item == expected[item["session_key"]] for item in filtered["items"])
+
+
+@pytest.mark.parametrize("plan", ["inactive", "unknown"])
+def test_signed_in_without_subscription_cannot_test(client: TestClient, plan: str) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    for service in (runtime.cli_login, runtime.speedtest, runtime.intelligence):
+        service.discover = lambda p: CliInfo(p, ("stub",), "test")
+    runtime.cli_login.checks = {"claude": lambda _: (True, plan)}
+    assert runtime.cli_login.entry("claude", True)["signed_in"]
+    for route in ("speedtest", "intelligence"):
+        response = client.post(f"/api/v1/{route}/runs", json={"provider": "claude"},
+                               headers={"x-aium-client": "dashboard"})
+        assert response.status_code == 422 and "subscription" in response.json()["detail"]
+    assert not runtime.speedtest.running and not runtime.intelligence.running
+    assert not runtime.cli_login.ready("claude", ("stub",), True)

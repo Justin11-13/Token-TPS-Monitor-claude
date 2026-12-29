@@ -19,6 +19,7 @@ async function populate(page: Page) {
     availability: { codex: {}, claude: {} }, caveat: "Synthetic hover fixtures.",
   } satisfies Benchmark }));
   await page.goto("/benchmark");
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   const chart = page.getByRole("region", { name: "Model comparison chart", exact: true });
   await chart.scrollIntoViewIfNeeded();
   await expect(chart.locator(".model-point-target")).toHaveCount(3);

@@ -107,7 +107,11 @@ function overview(provider: string | null): Overview {
     quotas: {
       now: ago(0), freshness_minutes: 30, notes: { codex: null, claude: "Local Claude Code logs carry no quota percentage." },
       providers: {
-        codex: [quota("codex", "primary", 300, "5h", 42), quota("codex", "secondary", 10_080, "7d", 78)],
+        codex: [quota("codex", "primary", 300, "5h", 42, {forecast: {
+          start: ago(600), initial_remaining: 100, tokens: agg(420000), capacity: 1000000, historical: null,
+          samples: 0, basis: "current", remaining: 580000, seconds: 750, until_reset: false, pace_seconds: 505,
+          points: 42, fresh: true,
+        }}), quota("codex", "secondary", 10_080, "7d", 78)],
         claude: [quota("claude", "five_hour", 300, "5h", null, { state: "Stale", stale_reason: "no_recent_observation", status: "allowed", observed_at: ago(9000) })],
       },
     },
@@ -241,7 +245,7 @@ const speedRuns: SpeedTestRow[] = Array.from({ length: 14 }, (_, i) => {
   const provider = PROVIDERS[i % 2];
   const failed = i === 3;
   return {
-    run_id: `qa-run-${i}`, provider, model: MODELS[provider][i % 3], effort: i % 3 ? "high" : null, trigger: i % 4 === 1 ? "scheduled" : "manual", client: "1.2.3", started_at: Date.now() / 1000 - 5000 - i * 80_000,
+    run_id: `qa-run-${i}`, profile: "standard", provider, model: MODELS[provider][i % 3], effort: i % 3 ? "high" : null, trigger: i % 4 === 1 ? "scheduled" : "manual", client: "1.2.3", started_at: Date.now() / 1000 - 5000 - i * 80_000,
     status: failed ? "error" : "done", error_category: failed ? "rate_limited" : null, error_message: failed ? "Synthetic limit" : null, ttft_ms: failed ? null : 900 + wave(i) * 1500, answer_ttft_ms: null, stream_ms: 9000, generation_ms: 10_000, total_ms: 12_000,
     input_tokens: 400, cached_input_tokens: 0, output_tokens: failed ? null : 820, reasoning_tokens: 90, answer_tokens: 730, stream_tps: failed ? null : 48 + wave(i + 4) * 50, generation_tps: 70, end_to_end_tps: 52, stream_quality: "Measured", generation_quality: "Estimated",
   };
@@ -256,7 +260,7 @@ export const speedStatus: SpeedTestStatus = {
 const cliLogins = (): CliLogins => ({
   script: "C:/synthetic/app/scripts/login.bat",
   clis: {
-    codex: { available: true, source: "codex-npm", signed_in: true, window_open: false },
+    codex: { available: true, source: "codex-npm", signed_in: true, subscription: "active", window_open: false },
     claude: { available: true, source: "path", signed_in: false, window_open: false },
   },
 });
@@ -264,10 +268,10 @@ const cliLogins = (): CliLogins => ({
 export const speedEvents = (() => {
   const words = "A glass surface bends light where it curves and lets it pass where it is flat. ".repeat(6).match(/.{1,8}/g) ?? [];
   return [
-    { type: "phase", seq: 0, phase: "waiting" },
+    { type: "phase", seq: 0, phase: "waiting", startup_ms: 390, elapsed_ms: 0 },
     { type: "phase", seq: 1, phase: "streaming", model: MODELS.codex[0] },
     ...words.map((text, i) => ({ type: "progress", seq: i + 2, elapsed_ms: 1200 + i * 115, ttft_ms: 1180, answer_chars: i * 8, reasoning_chars: 0, est_tokens: i * 9, live_tps_estimate: 40 + wave(i) * 30, text })),
-    { type: "result", seq: 90, model: MODELS.codex[0], ttft_ms: 1180, answer_ttft_ms: 1180, stream_ms: 7300, generation_ms: 7300, total_ms: 8600, input_tokens: 410, cached_input_tokens: 0, output_tokens: 512, reasoning_tokens: null, answer_tokens: 512, stream_tps: 70.1, generation_tps: 70.1, end_to_end_tps: 59.5, stream_quality: "Measured", generation_quality: "Estimated" },
+    { type: "result", seq: 90, model: MODELS.codex[0], ttft_ms: 1180, reasoning_started_ms: 920, answer_chunks: 405, answer_words: 345, answer_ttft_ms: 1530, stream_ms: 7300, generation_ms: 7650, total_ms: 9000, input_tokens: 410, cached_input_tokens: 0, output_tokens: 532, reasoning_tokens: 20, answer_tokens: 512, stream_tps: 70.1, generation_tps: 69.5, end_to_end_tps: 59.1, stream_quality: "Measured", generation_quality: "Estimated" },
     { type: "phase", seq: 91, phase: "done" },
   ];
 })();
@@ -334,7 +338,7 @@ export async function mockApi(page: Page) {
       return json({ paused: state.paused });
     }
     if (path === "speedtest/runs" && request.method() === "POST") {
-      return json({ run_id: "qa-new", provider: request.postDataJSON().provider, model: null, effort: null, trigger: "manual", status: "running", started_at: Date.now() / 1000, finished: false });
+      return json({ run_id: "qa-new", profile: request.postDataJSON().profile, provider: request.postDataJSON().provider, model: null, effort: request.postDataJSON().effort, trigger: "manual", status: "running", started_at: Date.now() / 1000, finished: false });
     }
     if (path === "intelligence/runs") {
       const { provider: asked, model, effort } = request.postDataJSON();
@@ -350,6 +354,10 @@ export async function mockApi(page: Page) {
       if (state.quiz?.status === "running") {
         const next = QUESTIONS.slice(state.quiz.answers.length, state.quiz.answers.length + 4);
         state.quiz.answers.push(...next.map((q) => ({ question_id: q.id, outcome: q.id === QUESTIONS[4].id ? "wrong" as const : "correct" as const })));
+        const active = QUESTIONS[state.quiz.answers.length];
+        state.quiz.activity = active ? {
+          question_id: active.id, phase: "writing", elapsed_ms: 2400, body: "Find the missing value in the sequence.",
+        } : null;
         if (!next.length) state.quiz.status = "done";
       }
       return json({ running: state.quiz?.status === "running", run: state.quiz, suite_version: 1, questions: QUESTIONS } satisfies IntelligenceStatus);
@@ -363,7 +371,7 @@ export async function mockApi(page: Page) {
     if (path === "cli-login") {
       // The person finishes signing in between the first and the second look at the open window.
       if (params.get("refresh") && ++state.polls > 1) {
-        for (const cli of Object.values(state.logins.clis)) if (cli.window_open) Object.assign(cli, { window_open: false, signed_in: true });
+        for (const cli of Object.values(state.logins.clis)) if (cli.window_open) Object.assign(cli, { window_open: false, signed_in: true, subscription: "active" });
       }
       return json(state.logins);
     }
@@ -380,6 +388,8 @@ export async function mockApi(page: Page) {
         const count = Math.max(1, Math.round(granularity === "hour" ? days * 24 : days / { day: 1, week: 7, month: 30.4 }[granularity]));
         return json(series(granularity, count, (params.get("group") ?? "provider") as Series["group"], provider));
       }
+      case "analytics/agents": return json({ agents: [], count: 0, flows: [], groups: [], roles: [], total: agg(0), peak: null, share: null });
+      case "codex/models": return json({ items: [] });
       case "analytics/models": return json({ items: overview(provider).top_models });
       case "analytics/projects": return json({ items: PROJECTS.map((project) => ({ project, sessions: 5, last_event_at: ago(500) })) });
       case "benchmarks": return json(benchmark(params));

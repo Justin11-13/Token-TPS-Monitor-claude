@@ -1,3 +1,4 @@
+import { tr, chinese } from "@/lib/language";
 export const NA = "N/A";
 
 export function fmtTokens(n: number | null | undefined, digits = 2): string {
@@ -62,14 +63,17 @@ export function fmtRelative(iso: string | null | undefined, now: number = Date.n
   else if (d < 3600) text = `${Math.round(d / 60)} min`;
   else if (d < 86400) text = `${(d / 3600).toFixed(d < 36000 ? 1 : 0)} h`;
   else text = `${Math.round(d / 86400)} d`;
+  if (chinese) return text.replace(/s$/, "秒").replace(" min", "分钟").replace(" h", "小时").replace(" d", "天") + (future ? "后" : "前");
   return future ? `in ${text}` : `${text} ago`;
 }
+
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
 
 export function fmtDateTime(iso: string | null | undefined, tz: string, opts?: Intl.DateTimeFormatOptions): string {
   if (!iso) return NA;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return NA;
-  return new Intl.DateTimeFormat("en-GB", {
+  const options: Intl.DateTimeFormatOptions = {
     timeZone: tz,
     month: "short",
     day: "2-digit",
@@ -77,7 +81,15 @@ export function fmtDateTime(iso: string | null | undefined, tz: string, opts?: I
     minute: "2-digit",
     hour12: false,
     ...opts,
-  }).format(d);
+  };
+  const key = JSON.stringify(options);
+  let formatter = dateFormats.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-GB", options);
+    if (dateFormats.size >= 32) dateFormats.clear();
+    dateFormats.set(key, formatter);
+  }
+  return formatter.format(d);
 }
 
 export function fmtBytes(n: number | null | undefined): string {
@@ -96,16 +108,16 @@ export function shortKey(key: string): string {
 }
 
 const REASONS: Record<string, string> = {
-  turn_aborted: "Turn aborted",
-  turn_error: "Turn ended with error",
-  turn_not_completed: "Turn not completed",
-  turn_interrupted: "Turn interrupted",
-  duration_unknown: "Duration unknown",
-  output_unknown: "Output unknown",
-  non_positive_duration: "Invalid duration",
-  input_unavailable: "Inputs unavailable",
-  no_recent_observation: "No recent observation",
-  reset_time_passed_without_new_observation: "Reset time passed — awaiting new observation",
+  turn_aborted: tr("Turn aborted"),
+  turn_error: tr("Turn ended with error"),
+  turn_not_completed: tr("Turn not completed"),
+  turn_interrupted: tr("Turn interrupted"),
+  duration_unknown: tr("Duration unknown"),
+  output_unknown: tr("Output unknown"),
+  non_positive_duration: tr("Invalid duration"),
+  input_unavailable: tr("Inputs unavailable"),
+  no_recent_observation: tr("No recent observation"),
+  reset_time_passed_without_new_observation: tr("Reset time passed — awaiting new observation"),
 };
 
 export function reasonLabel(r: string | null | undefined): string {

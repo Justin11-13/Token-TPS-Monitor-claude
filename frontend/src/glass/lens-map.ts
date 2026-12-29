@@ -7,7 +7,15 @@ export function lensPixels(width: number, height: number, radius: number, bezel:
   const halfW = width / 2;
   const halfH = height / 2;
   const r = Math.min(radius, halfW, halfH);
+  // Beyond both the corner and bezel, straight edges repeat the same pixels.
+  // Copy packed RGBA directly, preserving the byte order of the computed sample.
+  const pixels = new Uint32Array(data.buffer);
+  const edge = Math.ceil(Math.max(r, bezel));
   for (let y = 0; y < height; y++) {
+    if (y > edge && y < height - edge) {
+      pixels.copyWithin(y * width, edge * width, (edge + 1) * width);
+      continue;
+    }
     for (let x = 0; x < width; x++) {
       const px = x + 0.5 - halfW;
       const py = y + 0.5 - halfH;
@@ -29,6 +37,11 @@ export function lensPixels(width: number, height: number, radius: number, bezel:
       data[i + 1] = 128 - ny * bend * 127;
       data[i + 2] = 128;
       data[i + 3] = 255;
+      if (x === edge && width > 2 * edge + 1) {
+        const start = y * width + x;
+        pixels.fill(pixels[start], start + 1, (y + 1) * width - edge);
+        x = width - edge - 1;
+      }
     }
   }
   return data;

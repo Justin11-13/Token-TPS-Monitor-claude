@@ -1,3 +1,6 @@
+import { useAiMode } from "@/lib/filters";
+import { providersInScope } from "@/lib/overview-view";
+import { tr } from "@/lib/language";
 import { Check, Copy, ExternalLink, LogIn, RotateCw } from "lucide-react";
 import { useRef } from "react";
 import { Link, useLocation } from "react-router";
@@ -8,7 +11,7 @@ import { Button, Dot, Section, Swap } from "./ui";
 
 type Login = ReturnType<typeof useCliLogin>;
 
-const PROVIDERS = ["codex", "claude"] as const;
+
 const STATE = { checking: "unknown", missing: "missing", window: "running", in: "completed", out: "attention", unknown: "unknown" } as const;
 
 /** One line for PowerShell. A click on the text selects all of it. */
@@ -50,14 +53,14 @@ function Card({ provider, login }: { provider: ProviderId; login: Login }) {
           data-busy={stage === "window"}
         >
           {stage === "window" ? <RotateCw aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-          <Swap id={stage}>{stage === "window" ? "Waiting" : stage === "in" ? "Sign in again" : `Sign in to ${label}`}</Swap>
+          <Swap id={stage}>{stage === "window" ? tr("Waiting") : stage === "in" ? tr("Sign in again") : `Sign in to ${label}`}</Swap>
         </Button>
       )}
       {command && (
         <div className="g-login-command">
-          {command.kind === "sign-in" && <p className="g-quiet">Or paste this into PowerShell</p>}
+          {command.kind === "sign-in" && <p className="g-quiet">{tr("Or paste this into PowerShell")}</p>}
           <Command key={command.text} text={command.text} name={`${label} ${command.kind} command`} main={command.kind === "install"} />
-          {command.kind === "install" && <a className="g-link" data-press href={INSTALL[provider].docs} target="_blank" rel="noreferrer">Official {label} install guide <ExternalLink aria-hidden="true" /></a>}
+          {command.kind === "install" && <a className="g-link" data-press href={INSTALL[provider].docs} target="_blank" rel="noreferrer">{tr("Official")} {label} {tr("install guide")} <ExternalLink aria-hidden="true" /></a>}
         </div>
       )}
     </div>
@@ -66,35 +69,37 @@ function Card({ provider, login }: { provider: ProviderId; login: Login }) {
 
 /** Both CLIs, each with the one step that comes next: install, sign in, or done. */
 export function CliCards({ login }: { login: Login }) {
-  return <div className="g-logins">{PROVIDERS.map((p) => <Card key={p} provider={p} login={login} />)}</div>;
+  return <div className="g-logins">{providersInScope(useAiMode()).map((p) => <Card key={p} provider={p} login={login} />)}</div>;
 }
 
 /** For people who have never opened PowerShell. Only there while a command is shown. */
 export function HowToOpen({ clis }: { clis: CliLogins["clis"] | undefined }) {
-  if (!clis || !PROVIDERS.some((p) => nextCommand(p, clis[p]))) return null;
-  return <p className="g-quiet g-login-foot">To open PowerShell, press the <kbd>Windows</kbd> key, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. Paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>;
+  const providers = providersInScope(useAiMode());
+  if (!clis || !providers.some((p) => nextCommand(p, clis[p]))) return null;
+  return <p className="g-quiet g-login-foot">{tr("To open PowerShell, press the")} <kbd>Windows</kbd> key, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. Paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>;
 }
 
 /** First visit: how to get the CLIs and connect them, above the numbers that are still empty. */
 export function SetupGuide() {
-  const { login, visible, ready, hide } = useSetupGuide();
+  const ai = useAiMode();
+  const { login, visible, ready, hide } = useSetupGuide(providersInScope(ai));
   const { search } = useLocation();
   if (!visible) return null;
   return (
     <Section
       className="g-setup"
-      title={ready ? "Codex and Claude are connected" : "Get started: connect Codex and Claude"}
-      note={ready ? "Use them as usual. Their usage appears on this page by itself." : "Install the one you use, or both, and sign in. Then use it as usual: its usage appears on this page by itself."}
+      title={ai !== "all" ? tr("CLI setup") : ready ? tr("Codex and Claude are connected") : tr("Get started: connect Codex and Claude")}
+      note={ai !== "all" ? undefined : ready ? tr("Use them as usual. Their usage appears on this page by itself.") : tr("Install the one you use, or both, and sign in. Then use it as usual: its usage appears on this page by itself.")}
       action={
         <>
-          {!ready && <Button onClick={() => login.recheck.mutate()} disabled={login.recheck.isPending} data-busy={login.recheck.isPending}><RotateCw aria-hidden="true" />Check again</Button>}
-          <Button variant={ready ? "ink" : "quiet"} onClick={hide}>{ready ? "Done" : "Hide"}</Button>
+          {!ready && <Button onClick={() => login.recheck.mutate()} disabled={login.recheck.isPending} data-busy={login.recheck.isPending}><RotateCw aria-hidden="true" />{tr("Check again")}</Button>}
+          <Button variant={ready ? "ink" : "quiet"} onClick={hide}>{ready ? tr("Done") : tr("Hide")}</Button>
         </>
       }
     >
       <CliCards login={login} />
       <HowToOpen clis={login.clis} />
-      <p className="g-quiet g-login-foot">You can find these steps again in <Link className="g-link" data-press to={{ pathname: "/settings", search, hash: SETUP_HASH }}>Settings</Link> under CLI setup.</p>
+      <p className="g-quiet g-login-foot">You can find these steps again in <Link className="g-link" data-press to={{ pathname: "/settings", search, hash: SETUP_HASH }}>{tr("Settings")}</Link> under CLI setup.</p>
     </Section>
   );
 }

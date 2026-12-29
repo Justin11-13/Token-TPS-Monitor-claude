@@ -16,7 +16,7 @@ Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、T
 | 操作 | 方法 |
 | --- | --- |
 | 再次打开 Dashboard | 再双击一次；已在运行时只打开页面，不会重复启动 |
-| 完全退出 | 在 .exe 所在文件夹打开终端，运行 `.\AI-Usage-Monitor.exe stop`；只关闭浏览器不会停止采集 |
+| 完全退出 | 在 .exe 所在文件夹打开终端，运行 `.\AI-Usage-Monitor.exe stop`；也可直接关闭最后一个监控窗口 |
 | 升级 | 先完全退出，等几秒后用新文件覆盖旧文件；数据保留 |
 | 卸载 | 先完全退出，再删除 .exe；不需要历史数据时再删除 `%LOCALAPPDATA%\AIUsageMonitor-CC\` |
 
@@ -41,6 +41,8 @@ release/    已构建的 AI-Usage-Monitor.exe
 ## Dashboard
 
 提供 Overview、Live Monitor、Token Analytics、Model Benchmark、Speed Test、Sessions 和 Settings 七个页面，使用液态玻璃界面：顶部横向玻璃导航（宽度 1000 px 及以下移到底部）、右上角悬浮工具栏、每页一个主图区。
+
+在「设置 → 外观 → AI」选择 Codex、Claude 或 Both（两者，默认）。选择保存在当前浏览器的 aium.ai 中。单选后，顶部只显示选定的 AI，重置筛选不会切换 AI。切回 Both 可恢复顶部临时筛选。切换显示范围不会删除历史、停止日志采集或取消已安排的测速。
 
 首次打开默认浅色，主题（`aium.theme`）保存在本机浏览器；切换主题或页面都保留 Provider / Project / Model 筛选。支持键盘焦点、Skip to content 与 reduced motion，适配 640 px 及以上的窗口宽度，包括 Windows 半屏分屏。
 
@@ -78,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 
 `launch` 没有控制台：实例已在运行（身份校验通过）时只打开 Dashboard，否则在 8000–8020 中选空闲端口后台启动后端；出错时用消息框提示。
 
-`start.ps1` 先通过 `instance.json` + `/api/v1/health` 确认本应用实例是否已在运行，是则只打开 Dashboard；否则在后台启动后端并用 Chrome App 模式打开。端口 8000 被其他程序占用且未指定 `-Port` 时自动改用 8001–8020 中的空闲端口。关闭 Dashboard 不会停止采集。`stop.ps1` 校验实例身份后通过 API 完整退出；两个脚本都不会按 PID 或端口结束任何进程。Dashboard 右上角状态菜单与 Settings 提供 **Restart backend**：先停止采集并提交 checkpoint、释放实例锁，再用相同参数启动新进程。
+`start.ps1` 先通过 `instance.json` + `/api/v1/health` 确认本应用实例是否已在运行，是则只打开 Dashboard；否则在后台启动后端并用 Chrome App 模式打开。端口 8000 被其他程序占用且未指定 `-Port` 时自动改用 8001–8020 中的空闲端口。最后一个 Dashboard 窗口断开 4 秒后自动停止采集、取消进行中的测试并退出后台。刷新后及时重连会取消退出，最小化不影响采集。`stop.ps1` 校验实例身份后通过 API 完整退出；两个脚本都不会按 PID 或端口结束任何进程。Dashboard 右上角状态菜单与 Settings 提供 **Restart backend**：先停止采集并提交 checkpoint、释放实例锁，再用相同参数启动新进程。
 
 ```bash
 cd backend
@@ -148,21 +150,37 @@ Claude Code 的日志只记录任务何时开始和结束，没有首 Token 时�
 
 ## 智能测试（Intelligence Test）
 
-在 Model Benchmark 选择 **Intelligence**，按 **Test Codex** / **Test Claude** 对一个模型运行固定的 12 道题（计算、计数、逻辑、代码追踪、状态追踪、规划各 2 题）。每题是一次独立请求，禁用工具和个人指令，由程序核对简短答案，不由另一个模型评分。每次测试发出 12 次请求，比 Speed Test 消耗更多额度；只在点击时运行，没有定时。
+在 **Library（题库）** 可按档位、领域或关键词浏览原题。浏览不消耗额度，前往智能测试会带入所选档位，搜索和领域筛选只影响浏览。
+
+打开 **Intelligence Test**，默认选择 **Advanced · 60**。Standard 24 题沿用原综合测试的题目。前三档每档推理与知识各半，12 个领域各有 2、5、10 道题，大档包含小档的固定题目。Professional 120 题用于深度评测。Full 仅测全部 300 道公开知识题，按原始领域分布。每题单独请求，点击 Test 才消耗额度。各档分别排名和建立基线。每题占比按所有题目均可计分计算。
+
+知识题从 [Artificial Analysis AA-Omniscience Public v1.1](https://huggingface.co/datasets/ArtificialAnalysis/AA-Omniscience-Public-v1.1) 的 300 道公开题中固定选取。科学、软件工程、金融、健康、人文社科和法律分别配有原子、代码块、金币、心电图、翻书和法槌动画。题目原文与参考答案随应用离线提供，按 Apache 2.0 授权。程序对短答案做本地匹配，可能拒绝同义表述，未回答计入分母。本地分数不能直接对照官方 Intelligence Index。
 
 - **排名**：正确率及其 95% 区间。区间重叠的模型，先后顺序并不确定。
 - **降智检查**：把最近 24 小时内的测试与同一模型、同一 Effort 更早的测试逐题比较。假设能力没有变化，若出现这么低成绩的概率低于 5%，显示 Possible drop；低于 1% 显示 Likely drop。
 - 至少有 2 次更早的测试才会检查。趁模型表现正常时在不同日期多测几次，更容易发现较小的下降。
-- 超时、服务错误或使用了工具的回答不计分，也不算答错。
-- 12 道题只能发现同一模型的变化，不代表模型的全部能力；一次低分可能是偶然，应重测确认。
+- 模型可检索网页、解释解法并引用资料，Codex 还可在只读沙箱中运行计算。按最终答案计分。工具可能增加耗时和额度消耗。旧版闭卷记录保留在数据库中，不参与新版排名或基线。超时和服务错误不计分。
+- 固定题组可用于观察同一模型的变化，不代表模型的全部能力；一次低分可能是偶然，应重测确认。
 
 结果保存在数据目录的 `intelligence.sqlite3`，不保存回答内容。细节见 [docs/data-sources.md](docs/data-sources.md#智能测试intelligence-test)。
+
+Codex 智能测试先逐道发送，连续两次请求成功后最多同时处理两题。有足够的同型号、同档位历史数据时，先用短题确认服务正常，再优先安排预计耗时较长的题。题号与成绩仍按题库顺序显示，每题都有独立的 CLI 进程与会话。普通请求错误会让后续调度退回单题，恢复后再并行。遇到限流会停止派题并取消在途请求。并行可以缩短整轮等待，也可能更快触及限流。Claude 保持逐题运行。
+
+智能测试开始后，每道进行中的题都有独立计时和机器人动画。当前题面、等待或回复阶段、计时和判题结果跟随本机测试状态更新。机器人会按题型按计算器、拨算盘、权衡图形、敲键盘、换杯、掷骰子、描路线或装箱。动作是示意动画。点击 **Stop** 可停止测试。系统开启减少动态效果时保留静态插图和实时状态。
 
 ## Speed Test
 
 Dashboard 的 Speed Test 页面在你点击时（或开启默认关闭的每日定时后）通过本机已登录的 Codex / Claude CLI 发送一个固定的合成提示词，实时显示流式输出并测量 TTFT、Streaming / Generation / End-to-End TPS。每次测试会消耗少量额度；生成文本不保存。
 
-Codex 与 Claude 各有一条流道，每个光点是一个 token，按所选那次测试的实测平均速度重放：越密表示越快。这是重放，不是实时监控；测试进行中显示的是按已收到字符估算的速度，并标为 Live estimate。没有测试记录时流道为空并显示 N/A。**Pause motion** 可以停住画面，系统开启“减少动态效果”时只显示静止的一刻。
+测速只使用 **Standard**，让模型写约 350 词的 TCP 拥塞控制说明。Codex 按四个阶段直接写，篇幅取近似值。旧短文结果保留在历史列表，标为 Archived，不参与默认读数。建议在相同模型和推理档位下多次观察。
+
+进入 Speed Test 后自动检查 CLI 登录。只有已确认登录的 CLI 可以测速。手动启动时只核对最近 30 秒内同一 CLI 的自检结果，登录窗口打开、状态未知或过期时不发起测速。定时测速在任务开始前自检。测速和智能测试还会核对 CLI 返回的套餐信息。Codex 只读取 account/read 报告的付费套餐，不刷新令牌。Claude 的本地 Pro 标签可能在过期后保留，只有明确的订阅有效信号才会放行。如 CLI 不提供该信号，续费后也可能继续显示订阅未确认。此检查无法核实实时账单或剩余额度。
+
+Codex 手动测速预选 `low`，每日定时测速也用 `low`。在 **Codex effort** 里可改选 `medium`、`high`、`xhigh`，或用 **Default effort** 跟随本机 CLI。更高的推理档位可能增加首个输出前的等待。测速会单独精简 Codex 的上下文，保留原来的固定题目，日常 Codex 和 Intelligence Test 的推理设置保持不变。
+
+Codex 本次测速的 **CLI startup** 显示本地准备耗时。**First output** 从发送请求计到首次流式输出，可能包含推理片段。**Reasoning started** 仅表示收到推理开始事件。**First text** 从同一时刻计到正文开始。比较等待时间时请选用相同模型和推理档位。当模型报告了推理 Token，但可计时窗口只覆盖正文时，页面显示推理 Token 数，Generation TPS 为 N/A。此时正文速度和包含等待的端到端速度仍可用。
+
+接收时显示估算的 tok/s，标注 Live estimate。完成后用 CLI 报告的正文 Token 和首末正文片段的时间差计算 tok/s，列出公式、词数和片段数。光点按速率重放，无法还原逐 Token 到达时间。开启减少动态效果时只显示静止画面。
 
 细节见 [docs/data-sources.md](docs/data-sources.md#主动测速speed-test)。
 

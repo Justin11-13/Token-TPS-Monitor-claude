@@ -57,7 +57,7 @@ class Desk:
         def check(provider: str) -> Any:
             def run(_: tuple[str, ...]) -> bool | None:
                 self.checks += 1
-                return self.signed_in[provider]
+                return self.signed_in[provider], "active" if self.signed_in[provider] else "unknown"
 
             return run
 
@@ -76,6 +76,27 @@ def desk(tmp_path: Path) -> Desk:
     return Desk(script)
 
 
+def test_manual_guard_only_reads_fresh_checks_for_same_cli(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = ("C:/synthetic/codex.exe",)
+    assert not desk.service.ready("codex", command, False)
+    desk.service.entry("codex", False)
+    assert desk.service.ready("codex", command, False)
+    assert not desk.service.ready("codex", ("changed.exe",), False)
+    monkeypatch.setattr("ai_usage_monitor.services.cli_login.STATE_TTL_S", 0.0)
+    assert not desk.service.ready("codex", command, False)
+    assert desk.checks == 1
+
+
+def test_scheduled_guard_rechecks_without_a_dashboard(desk: Desk) -> None:
+    command = ("C:/synthetic/claude.exe",)
+    assert not desk.service.ready("claude", command, True)
+    desk.signed_in["claude"] = True
+    assert desk.service.ready("claude", command, True)
+    desk.service.open("claude")
+    assert not desk.service.ready("claude", command, False)
+    assert desk.checks == 2
+
+
 def test_open_reports_the_window_until_it_closes(desk: Desk) -> None:
     desk.service.open("claude")
     assert desk.opened == [("claude", "C:/synthetic/claude.exe")]
@@ -91,6 +112,7 @@ def test_open_reports_the_window_until_it_closes(desk: Desk) -> None:
         "available": True,
         "source": "path",
         "signed_in": True,
+        "subscription": "active",
         "window_open": False,
         "login_command": "claude auth login",
     }
@@ -114,6 +136,7 @@ def test_missing_cli_and_missing_script(desk: Desk) -> None:
         "available": False,
         "source": None,
         "signed_in": None,
+        "subscription": "unknown",
         "window_open": False,
         "login_command": None,
     }
@@ -269,3 +292,17 @@ def test_script_finds_codex_from_the_official_installer(tmp_path: Path) -> None:
     )
     assert done.returncode != 2
     assert b"was not found on this PC" not in done.stdout and b"Sign in to Codex" in done.stdout
+
+
+def test_plan_evidence_is_separate_from_sign_in() -> None:
+    from ai_usage_monitor.services.cli_login import codex_plan
+    from ai_usage_monitor.services.speedtest import claude_plan
+
+    old = {"authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "pro", "planTier": "pro"}
+    assert claude_plan(old) == "unknown"
+    assert claude_plan({**old, "subscriptionStatus": "expired"}) == "inactive"
+    assert claude_plan({**old, "subscriptionStatus": "active"}) == "active"
+    assert claude_plan({**old, "isSubscriptionActive": False}) == "inactive"
+    assert codex_plan({"account": {"type": "chatgpt", "planType": "plus"}}) == (True, "plan")
+    assert codex_plan({"account": {"type": "chatgpt", "planType": "free"}}) == (True, "inactive")
+    assert codex_plan({"account": None}) == (False, "unknown")

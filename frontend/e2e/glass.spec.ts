@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
+import { checkNavigation } from "./navigation-links";
+import { checkScrollbars } from "./scrollbars";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockApi, speedStatus } from "./fixtures";
+import { mockApi, speedEvents, speedStatus } from "./fixtures";
 import type { CliLogin, CliLogins } from "../src/lib/types";
 
 const pages = [
@@ -9,6 +11,7 @@ const pages = [
   ["/analytics", "Token Analytics"],
   ["/benchmark", "Model Benchmark"],
   ["/speedtest", "Speed Test"],
+  ["/intelligence", "Intelligence Test"],
   ["/sessions", "Sessions"],
   ["/settings", "Settings"],
 ] as const;
@@ -56,8 +59,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(heading(page, title)).toBeVisible();
       await expect(ui(page)).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
       await expect(page.locator(".g-loading")).toHaveCount(0);
+      await checkScrollbars(page);
       await expect(page.getByText("Could not load data:", { exact: false })).toHaveCount(0);
-      await expect(nav(page).getByRole("link")).toHaveCount(7);
+      await checkNavigation(nav(page));
       const current = nav(page).getByRole("link", { name: title, exact: true });
       await expect(current).toHaveAttribute("aria-current", "page");
       for (const link of await nav(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
@@ -71,7 +75,7 @@ for (const theme of ["light", "dark"] as const) {
       const bar = (await page.getByRole("banner", { name: "Application header" }).boundingBox())!;
       const pagesRow = (await nav(page).boundingBox())!;
       expect(pagesRow.width).toBeGreaterThan(pagesRow.height * 4);
-      if (page.viewportSize()!.width > 1000) {
+      if (page.viewportSize()!.width > 1100) {
         expect(pagesRow.y).toBe(bar.y);
         expect(pagesRow.x + pagesRow.width).toBeLessThan(bar.x);
       } else {
@@ -90,18 +94,31 @@ for (const theme of ["light", "dark"] as const) {
   }
 }
 
+test("settings shortcuts focus their section below the toolbar", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/settings");
+  for (const id of ["setup", "sources", "exports"]) {
+    await page.locator(`.g-settings-jumps [aria-controls="${id}"]`).click();
+    const target = page.locator("#" + id);
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport();
+    expect(await target.evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+      await page.locator(".g-bar").evaluate(el => el.getBoundingClientRect().bottom - 1),
+    );
+  }
+});
+
 test("glass really refracts: each pane uses a lens built for its own size", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".g-plate .g-pane").first()).toBeVisible();
   const read = () => page.locator(".g-pane").evaluateAll((panes) => panes.map((pane) => {
     const style = getComputedStyle(pane);
-    // Blurring after the bend lets the sharp backdrop show through the edges.
-    const blurredFirst = /^blur\(.*url\(/.test(style.backdropFilter);
+    const clearLens = !style.backdropFilter.includes("blur(") && style.backdropFilter.includes("saturate(");
     const id = /url\("?#(g-lens-\d+)"?\)/.exec(style.backdropFilter)?.[1];
     const lens = id ? document.getElementById(id) : null;
     const image = lens?.querySelector("feImage");
     return {
-      bends: blurredFirst && lens?.querySelector("feDisplacementMap") != null && (image?.getAttribute("href") ?? "").startsWith("data:image/png"),
+      bends: clearLens && lens?.querySelector("feDisplacementMap") != null && (image?.getAttribute("href") ?? "").startsWith("data:image/png"),
       fits: Math.abs(Number(image?.getAttribute("width")) - (pane as HTMLElement).offsetWidth) <= 1,
     };
   }));
@@ -201,15 +218,20 @@ test("the row highlight stays on a row while the table scrolls under a resting p
 });
 
 // Live Monitor has no controls of its own; the navigation and header are covered on the Overview.
-for (const [path, title] of pages.filter(([path]) => path !== "/live")) {
-  test(`every kind of control on ${title} moves on hover and on press`, async ({ page }) => {
+const motionScopes = [
+  ...pages.filter(([path]) => path !== "/live").map(([path, title]) => ({ path, title, selector: "#main-content" })),
+  { path: "/", title: "Overview", selector: ".g-top" },
+];
+for (const { path, title, selector } of motionScopes) {
+  test(`every kind of control on ${title}${selector === ".g-top" ? " header" : ""} moves on hover and on press`, async ({ page }) => {
     test.setTimeout(60_000);
     await countMotion(page);
     await page.goto(path);
     await expect(heading(page, title)).toBeVisible();
     await expect(page.locator(".g-loading")).toHaveCount(0);
+    await checkScrollbars(page);
     await calm(page);
-    const scope = page.locator(path === "/" ? ".g-app" : "#main-content");
+    const scope = page.locator(selector);
     const kinds = new Map<string, Locator>();
     for (const control of await scope.locator("button:enabled, a[href]:not(.g-skip), [role=switch]:enabled, input:enabled").all()) {
       if (!await control.isVisible()) continue;
@@ -244,8 +266,9 @@ test("reduced motion keeps every state change but drops the movement", async ({ 
   await page.goto("/");
   await nav(page).getByRole("link", { name: "Settings" }).click();
   await expect(heading(page, "Settings")).toBeVisible();
-  await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(ui(page)).toHaveClass(/dark/);
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(ui(page)).not.toHaveClass(/dark/);
   const longest = await page.evaluate(() => Math.max(0, ...document.getAnimations().map((a) => Number(a.effect?.getComputedTiming().activeDuration ?? 0))));
   expect(longest).toBeLessThanOrEqual(1);
   await expect(page.locator(".g-ripple")).toHaveCount(0);
@@ -260,6 +283,7 @@ test("filters work from the keyboard and focus returns to the button", async ({ 
   await model.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitemradio", { name: "All models" })).toBeVisible();
+  await checkScrollbars(page);
   await page.keyboard.type("qa-claude-s");
   await expect(page.getByRole("menuitemradio", { name: /^qa-claude-s/ }).first()).toBeFocused();
   await page.keyboard.press("Enter");
@@ -282,6 +306,7 @@ test("a session opens in a drawer and closes back to its row", async ({ page }) 
   await turn.click();
   await expect(turn).toHaveAttribute("aria-expanded", "true");
   await expect(drawer.getByRole("region", { name: "Requests in this turn" })).toBeVisible();
+  await checkScrollbars(page);
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
   await expect(row).toBeFocused();
@@ -295,15 +320,60 @@ test("a speed test runs in its own lane and ends on the measured value", async (
   const codex = speedLane(page, "Codex");
   const start = codex.getByRole("button", { name: "Run Codex test" });
   await expect(start).toBeInViewport();
+  await expect(codex.getByRole("button", { name: "Codex effort: low" })).toBeVisible();
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/speedtest/runs"));
   const claudeBefore = await speedLane(page, "Claude").getByRole("img").getAttribute("aria-label");
   await start.click();
+  expect((await posted).postDataJSON()).toMatchObject({ effort: "low", profile: "standard" });
   await expect(codex.getByRole("img", { name: "70.1 tokens per second, measured" })).toBeInViewport();
   await expect(codex.locator(".g-gate-value strong")).toHaveText("70.1");
   await expect(codex.getByText("Measured just now")).toBeVisible();
   await expect(codex.getByRole("region", { name: "Streamed answer" })).toContainText("A glass surface bends light");
   await expect(codex.getByRole("region", { name: "Streamed answer" })).toBeInViewport({ ratio: 1 });
-  await expect(codex.locator(".g-gate-facts")).toContainText("512");
+  await expect(codex.locator(".g-gate-facts")).toContainText("532");
+  await expect(codex.locator(".g-gate-facts")).toContainText("1.18s");
+  await expect(codex.getByText("CLI startup 390ms")).toBeVisible();
+  await expect(codex.getByText("First text 1.53s")).toBeVisible();
   await expect(speedLane(page, "Claude").getByRole("img", { name: claudeBefore! })).toBeVisible();
+});
+
+test("live speed test uses estimated tok/s and never displays character rates", async ({ page }) => {
+  await page.route("**/speedtest/runs/qa-new/events", route => route.fulfill({
+    contentType: "text/event-stream",
+    body: speedEvents.slice(0, 5).map(e => `data: ${JSON.stringify(e)}\n\n`).join(""),
+  }));
+  await page.goto("/speedtest");
+  const lane = speedLane(page, "Codex");
+  await lane.getByRole("button", { name: "Run Codex test" }).click();
+  await expect(lane.getByText("Live estimate")).toBeVisible();
+  await expect(lane.locator(".g-gate-value")).toContainText("tok/s");
+  await expect(lane.locator(".g-gate-facts")).toContainText(/≈18\s*tokens/);
+  await expect(lane).not.toContainText("char/s");
+});
+
+test("a Codex speed test respects a manually chosen effort", async ({ page }) => {
+  await page.goto("/speedtest");
+  const codex = speedLane(page, "Codex");
+  await codex.getByRole("button", { name: "Codex effort: low" }).click();
+  await page.getByRole("menuitemradio", { name: "xhigh", exact: true }).click();
+  await expect(codex.getByText(/Higher effort can extend the wait/)).toBeVisible();
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/speedtest/runs"));
+  await codex.getByRole("button", { name: "Run Codex test" }).click();
+  expect((await posted).postDataJSON()).toMatchObject({ effort: "xhigh", profile: "standard" });
+  await expect(codex.locator(".g-gate-model")).toContainText("xhigh");
+});
+
+test("the Standard speed test is the only task", async ({ page }, testInfo) => {
+  await page.goto("/speedtest");
+  await expect(page.getByText(/350-word explanation/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quick" })).toHaveCount(0);
+  const codex = speedLane(page, "Codex");
+  await codex.getByRole("button", { name: "Run Codex test" }).click();
+  await expect(codex.getByText("Measured just now")).toBeVisible();
+  await expect(codex.getByText("512 tokens ÷ 7.300s = 70.1 tok/s")).toBeVisible();
+  await expect(codex.getByText("345 words · 405 text chunks")).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: testInfo.outputPath("standard-test.png") });
 });
 
 test("a past speed test can be sent through its lane by mouse and by keyboard", async ({ page }) => {
@@ -324,17 +394,13 @@ test("a past speed test can be sent through its lane by mouse and by keyboard", 
   await expect(speedLane(page, byKey).locator(".g-gate-value strong")).toHaveText(next);
 });
 
-test("the token stream moves, and stops when asked", async ({ page }) => {
+test("the token stream moves automatically without motion controls", async ({ page }) => {
   await page.goto("/speedtest");
   const codex = speedLane(page, "Codex");
   await expect(codex.locator(".g-gate-value strong")).toHaveText("66.7");
   const before = await picture(codex);
   await expect.poll(() => picture(codex)).not.toBe(before);
-  await page.getByRole("button", { name: "Pause motion" }).click();
-  await expect(page.getByRole("button", { name: "Resume motion" })).toBeVisible();
-  const paused = await picture(codex);
-  await page.waitForTimeout(300);
-  expect(await picture(codex)).toBe(paused);
+  await expect(page.getByRole("button", { name: /^(Pause|Resume) motion$/ })).toHaveCount(0);
 });
 
 test("with reduced motion the stream is a still picture", async ({ page }) => {
@@ -391,7 +457,55 @@ test("sign-in asks for one restart when the running backend is older than the pa
   await page.goto("/settings");
   await expect(page.getByText("Restart it once to turn on sign-in")).toBeVisible();
   await page.goto("/speedtest");
-  await expect(page.getByRole("button", { name: "Run Codex test" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Run Codex test" })).toHaveCount(0);
+  await expect(page.getByText("Sign-in could not be confirmed. Check again.").first()).toBeVisible();
+});
+
+test("speed test unlocks Codex while Claude is still checking", async ({ page }) => {
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/cli-login*", async route => {
+    await waiting;
+    await route.fallback();
+  });
+  await page.route("**/speedtest/status*", route => route.fulfill({ json: {
+    ...speedStatus, codex_login: { available: true, signed_in: true, subscription: "active", window_open: false, source: "codex-npm" },
+  } }));
+  try {
+    await page.goto("/speedtest");
+    await expect(page.getByRole("button", { name: "Run Codex test" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run Claude test" })).toBeDisabled();
+  } finally {
+    release();
+  }
+});
+
+test("speed test blocks expired and unverified subscriptions even when signed in", async ({ page }) => {
+  await page.route("**/api/v1/cli-login*", route => route.fulfill({ json: { clis: {
+    codex: { available: true, signed_in: true, subscription: "inactive", window_open: false },
+    claude: { available: true, signed_in: true, subscription: "unknown", window_open: false },
+  } } }));
+  await page.goto("/speedtest");
+  await expect(speedLane(page, "Codex").getByText("Inactive plan")).toBeVisible();
+  await expect(speedLane(page, "Claude").getByText("Plan unverified")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Run (Codex|Claude) test/ })).toHaveCount(0);
+});
+
+test("speed test requires a positive sign-in check before starting", async ({ page }) => {
+  let starts = 0;
+  await page.route("**/speedtest/runs", route => {
+    if (route.request().method() === "POST") starts++;
+    return route.fallback();
+  });
+  await page.route("**/api/v1/cli-login*", route => route.fulfill({ json: { clis: {
+    codex: { available: true, signed_in: null, window_open: false },
+    claude: { available: true, signed_in: false, window_open: false },
+  } } }));
+  await page.goto("/speedtest");
+  await expect(speedLane(page, "Codex").getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(speedLane(page, "Claude").getByRole("button", { name: "Sign in to Claude" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Run (Codex|Claude) test/ })).toHaveCount(0);
+  expect(starts).toBe(0);
 });
 
 /** Answers for someone who has just downloaded the app. The test changes the returned object as that person goes on. */

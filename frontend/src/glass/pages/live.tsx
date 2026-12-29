@@ -1,3 +1,5 @@
+import { tr } from "@/lib/language";
+import { TodayAgents } from "../timeline";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
 import type { SeriesDef } from "@/lib/series";
@@ -22,9 +24,9 @@ function Lane({ s, now }: { s: ActiveSession; now: number }) {
         <span><Dot provider={s.provider} />{PROVIDER_META[s.provider].label}{s.is_subagent && `, ${s.agent_role ?? "subagent"}`} <ModelId model={s.last_model} /></span>
       </div>
       <dl>
-        <div><dt>{running ? "Running for" : "Last event"}</dt><dd>{elapsed !== null ? <Roll text={fmtDuration(elapsed)} /> : fmtRelative(s.last_event_at, now)}</dd></div>
-        <div><dt>Output</dt><dd><Roll text={fmtTokens(s.recent_output ?? 0)} /></dd></div>
-        <div><dt>Responses</dt><dd><Roll text={fmtInt(s.recent_requests)} /></dd></div>
+        <div><dt>{running ? tr("Running for") : tr("Last event")}</dt><dd>{elapsed !== null ? <Roll text={fmtDuration(elapsed)} /> : fmtRelative(s.last_event_at, now)}</dd></div>
+        <div><dt>{tr("Output")}</dt><dd><Roll text={fmtTokens(s.recent_output ?? 0)} /></dd></div>
+        <div><dt>{tr("Responses")}</dt><dd><Roll text={fmtInt(s.recent_requests)} /></dd></div>
       </dl>
     </li>
   );
@@ -36,9 +38,9 @@ function Responses({ items, now }: { items: LiveRequest[]; now: number }) {
   // The same second can hold several responses; number repeats so each row keeps a stable identity.
   const seen = new Map<string, number>();
   return (
-    <TableFrame label="Latest responses" className="is-tall">
+    <TableFrame label={tr("Latest responses")} className="is-tall">
       <table className="g-table min-w-[620px]">
-        <thead><tr><th>Time</th><th>Model</th><th>Project</th><th className="is-num">Output</th><th className="is-num">Processed</th><th>Quality</th></tr></thead>
+        <thead><tr><th>{tr("Time")}</th><th>{tr("Model")}</th><th>{tr("Project")}</th><th className="is-num">{tr("Output")}</th><th className="is-num">{tr("Processed")}</th><th>{tr("Quality")}</th></tr></thead>
         <tbody ref={body}>
           {items.map((r) => {
             const base = `${r.ts}|${r.session_key}|${r.output}`;
@@ -65,9 +67,9 @@ function Responses({ items, now }: { items: LiveRequest[]; now: number }) {
 function Turns({ items, now }: { items: LiveTurn[]; now: number }) {
   const list = useRef<HTMLUListElement>(null);
   useFlip(list, items);
-  if (!items.length) return <Empty title="No completed turns yet" />;
+  if (!items.length) return <Empty title={tr("No completed turns yet")} />;
   return (
-    <Scroller className="g-turns" role="region" aria-label="Recently completed turns" tabIndex={0}>
+    <Scroller className="g-turns" role="region" aria-label={tr("Recently completed turns")} tabIndex={0}>
       <ul ref={list}>
         {items.map((t) => (
           <li key={t.turn_key} data-flip={t.turn_key} data-lit>
@@ -103,48 +105,49 @@ export function LiveView() {
   )), [minutes]);
   useFlip(lanes, q.data?.active_sessions);
 
-  if (q.isLoading) return <><PageHead title="Live Monitor" /><Loading label="Connecting to collector" /></>;
-  if (q.isError || !q.data) return <><PageHead title="Live Monitor" /><Problem error={q.error} /></>;
+  if (q.isLoading) return <><PageHead title={tr("Live Monitor")} /><Loading label={tr("Connecting to collector")} /></>;
+  if (q.isError || !q.data) return <><PageHead title={tr("Live Monitor")} /><Problem error={q.error} /></>;
   const d = q.data;
   const running = d.active_sessions.filter((s) => s.running_turn).length;
   const lastHour = minutes.reduce((sum, m) => sum + providers.reduce((s, p) => s + m[p], 0), 0);
 
   return (
     <>
-      <PageHead title="Live Monitor">
-        Collector <span className="capitalize">{d.collector.state}</span>, last new data {fmtRelative(d.collector.last_change_at, now)}
+      <PageHead title={tr("Live Monitor")}>
+        {tr("Collector")} <span className="capitalize">{d.collector.state}</span>, last new data {fmtRelative(d.collector.last_change_at, now)}
       </PageHead>
 
-      <section className="g-stage" aria-label="Output per minute, last hour">
+      <section className="g-stage" aria-label={tr("Output per minute, last hour")}>
         <div className="g-stage-head">
           <div>
-            <p className="g-hero-label">Output tokens, last 60 minutes</p>
+            <p className="g-hero-label">{tr("Output tokens, last 60 minutes")}</p>
             <p className="g-hero"><Roll text={fmtTokens(lastHour)} /></p>
           </div>
-          <div className="g-stage-side"><Legend series={series} /><p className="g-quiet">By completion minute, not an instantaneous speed</p></div>
+          <div className="g-stage-side"><Legend series={series} /><p className="g-quiet">{tr("By completion minute, not an instantaneous speed")}</p></div>
         </div>
         <BarPlot rows={minutes} series={series} height={230} dense />
         <div className="g-pool">
           <PlotReflection rows={tide} series={series} />
           <div className="g-plates">
-          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">Running turns</div><div className="g-plate-value"><Roll text={fmtInt(running)} /></div><div className="g-plate-note">Started and not finished yet</div></div>
-          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">Active sessions</div><div className="g-plate-value"><Roll text={fmtInt(d.active_sessions.length)} /></div><div className="g-plate-note">Seen in the last {d.window_minutes} minutes</div></div>
-          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">Real-time speed</div><div className="g-plate-value">N/A</div><div className="g-plate-note">Local logs have no per-token stream</div></div>
+          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">{tr("Running turns")}</div><div className="g-plate-value"><Roll text={fmtInt(running)} /></div><div className="g-plate-note">{tr("Started and not finished yet")}</div></div>
+          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">{tr("Active sessions")}</div><div className="g-plate-value"><Roll text={fmtInt(d.active_sessions.length)} /></div><div className="g-plate-note">{tr("Seen in the last")} {d.window_minutes} {tr("minutes")}</div></div>
+          <div className="g-plate" data-lit><Pane kind="plate" /><div className="g-plate-label">{tr("Real-time speed")}</div><div className="g-plate-value">N/A</div><div className="g-plate-note">{tr("Local logs have no per-token stream")}</div></div>
           </div>
         </div>
       </section>
 
-      <Section title="Active sessions" note="Updates with every committed change" flush>
+      <TodayAgents live />
+      <Section title={tr("Active sessions")} note={tr("Updates with every committed change")} flush>
         {d.active_sessions.length === 0 ? (
-          <Empty title="No session activity in this window">The collector keeps watching the log folders. New activity appears here within seconds.</Empty>
+          <Empty title={tr("No session activity in this window")}>{tr("The collector keeps watching the log folders. New activity appears here within seconds.")}</Empty>
         ) : (
           <ul ref={lanes} className="g-lanes">{d.active_sessions.map((s) => <Lane key={s.session_key} s={s} now={now} />)}</ul>
         )}
       </Section>
 
       <div className="g-split is-wide-first">
-        <Section title="Latest responses" note="Newest confirmed usage" flush><Responses items={d.recent_requests} now={now} /></Section>
-        <Section title="Completed turns" note="Output ÷ whole task time, tokens per second" flush><Turns items={d.recent_turns} now={now} /></Section>
+        <Section title={tr("Latest responses")} note={tr("Newest confirmed usage")} flush><Responses items={d.recent_requests} now={now} /></Section>
+        <Section title={tr("Completed turns")} note={tr("Output ÷ whole task time, tokens per second")} flush><Turns items={d.recent_turns} now={now} /></Section>
       </div>
       <p className="g-foot">{d.realtime_tps.note}</p>
     </>

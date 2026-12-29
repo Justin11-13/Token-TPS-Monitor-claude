@@ -1,14 +1,12 @@
-import { memo, useId } from "react";
+import { tr } from "@/lib/language";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
-  type TooltipContentProps,
+  Bar, BarChart, CartesianGrid, Curve, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { SeriesDef } from "@/lib/series";
 import { fmtTokens } from "@/lib/format";
 
 export type Row = Record<string, string | number | null>;
-
-const DRAW = { isAnimationActive: "auto", animationDuration: 560, animationEasing: "ease-out" } as const;
 
 interface PlotProps {
   rows: Row[];
@@ -19,7 +17,10 @@ interface PlotProps {
 }
 
 /** Value first, then the series it belongs to. */
-function Readout({ active, payload, label, series, format, tick, total }: TooltipContentProps<number, string> & {
+function Readout({ active, payload, label, series, format, tick, total }: {
+  active: boolean;
+  payload: readonly { dataKey?: unknown; value?: unknown }[];
+  label?: string | number | null;
   series: SeriesDef[];
   format: (v: number) => string;
   tick?: (v: string) => string;
@@ -41,7 +42,7 @@ function Readout({ active, payload, label, series, format, tick, total }: Toolti
           {total && series.length > 1 && (
             <tr className="is-total">
               <td className="num">{format(series.reduce((sum, s) => sum + (values.get(s.key) ?? 0), 0))}</td>
-              <th scope="row">Total</th>
+              <th scope="row">{tr("Total")}</th>
             </tr>
           )}
         </tbody>
@@ -65,55 +66,102 @@ function Fills({ id, series, top, bottom }: { id: string; series: SeriesDef[]; t
 
 const PLOT_LEFT = 52;
 
-/* The plots are memoised: a parent that ticks every second must not restart their entrance. */
+/** Tick spacing for the fixed two-week overview. Both providers share zero and the same scale. */
+function trendScale(rows: Row[], series: SeriesDef[]) {
+  const peak = Math.max(0, ...rows.flatMap(r => series.map(s => Number(r[s.key]) || 0)));
+  if (!peak) return 4;
+  const unit = 10 ** Math.floor(Math.log10(peak / 4));
+  const step = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(n => n * unit * 4 >= peak) ?? 10;
+  return Math.max(4, Math.ceil(unit * step) * 4);
+}
 
-export const LinePlot = memo(function LinePlot({ rows, series, height, format = (v) => fmtTokens(v), tick }: PlotProps) {
+const xAt = (index: number, count: number) => count <= 1 ? 50 : index * 100 / (count - 1);
+
+/** A fixed viewBox lets the browser resize both graphs without measuring text or rebuilding paths. */
+const Curves = memo(function Curves({ rows, series, max, reflection }: {
+  rows: Row[]; series: SeriesDef[]; max: number; reflection?: boolean;
+}) {
   const id = useId().replace(/:/g, "");
   return (
+    <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <Fills id={id} series={series} top={reflection ? 0.02 : 0.23} bottom={reflection ? 0.18 : 0.01} />
+      {series.map((s, i) => {
+        const points = rows.map((row, j) => ({
+          x: xAt(j, rows.length), y: 100 - 100 * (Number(row[s.key]) || 0) / max,
+        }));
+        return (
+          <g key={s.key}>
+            <Curve className="recharts-area-area" points={points} type="monotoneX" baseLine={100} stroke="none" fill={`url(#${id}-${i})`} />
+            <Curve points={points} type="monotoneX" fill="none" vectorEffect="non-scaling-stroke"
+              stroke={s.color} strokeOpacity={reflection ? 0.55 : 1} strokeWidth={2.2} strokeLinecap="round" />
+          </g>
+        );
+      })}
+    </svg>
+  );
+});
+
+function TrendCursor({ rows, series, max }: { rows: Row[]; series: SeriesDef[]; max: number }) {
+  const [active, setActive] = useState<number | null>(null);
+  const last = rows.length - 1;
+  const index = Math.min(active ?? last, last);
+  const row = rows[index];
+  const x = xAt(index, rows.length);
+  const values = series.map(s => ({ dataKey: s.key, value: Number(row[s.key]) || 0 }));
+  return (
+    <div className="g-trend-hit" tabIndex={0} role="slider" aria-label={tr("Token usage, last 14 days")}
+      aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={index + 1}
+      aria-valuetext={[row.label, ...series.map((s, i) => s.label + " " + fmtTokens(values[i].value))].join(", ")}
+      onPointerMove={e => {
+        const box = e.currentTarget.getBoundingClientRect();
+        if (box.width) setActive(Math.max(0, Math.min(last, Math.round((e.clientX - box.left) * last / box.width))));
+      }}
+      onPointerLeave={() => setActive(null)}
+      onFocus={e => { if (e.currentTarget.matches(":focus-visible")) setActive(last); }}
+      onBlur={() => setActive(null)}
+      onKeyDown={e => {
+        const keys: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, ArrowDown: index - 1, ArrowUp: index + 1, Home: 0, End: last };
+        if (e.key === "Escape") setActive(null);
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        setActive(Math.max(0, Math.min(last, keys[e.key])));
+      }}>
+      <div className="g-trend-pin" data-active={active !== null} style={{ left: x + "%" }}>
+        {series.map((s, i) => <i key={s.key} style={{ bottom: values[i].value / max * 100 + "%", background: s.color }} />)}
+        {active !== null && <div className="g-trend-tip" data-flip={x > 50}>
+          <Readout active payload={values} label={row.label} series={series} format={v => fmtTokens(v)} total />
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+export const LinePlot = memo(function LinePlot({ rows, series, height }: PlotProps) {
+  const max = trendScale(rows, series);
+  const tickCount = Math.min(7, rows.length);
+  return (
     <div style={{ height }} className="g-plot">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={rows} margin={{ top: 12, right: 14, left: 0, bottom: 0 }}>
-          <Fills id={id} series={series} top={0.22} bottom={0.02} />
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={28} tickMargin={10} tickFormatter={tick} />
-          <YAxis tickLine={false} axisLine={false} width={PLOT_LEFT} tickFormatter={(v: number) => fmtTokens(v, 1)} />
-          <Tooltip content={(p) => <Readout {...(p as TooltipContentProps<number, string>)} series={series} format={format} tick={tick} total />} />
-          {series.map((s, i) => (
-            <Area
-              key={s.key}
-              type="monotone"
-              dataKey={s.key}
-              stroke={s.color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              fill={`url(#${id}-${i})`}
-              activeDot={{ r: 5, strokeWidth: 2, stroke: "var(--plot-surface)" }}
-              {...DRAW}
-            />
-          ))}
-        </AreaChart>
-      </ResponsiveContainer>
+      <div className="g-trend">
+        {[0, 1, 2, 3, 4].map(n => <span className="g-trend-y" key={n} style={{ bottom: n * 25 + "%" }}>
+          <span>{fmtTokens(max * n / 4, 2)}</span>
+        </span>)}
+        {Array.from({ length: tickCount }, (_, i) => {
+          const j = Math.round(i * (rows.length - 1) / Math.max(1, tickCount - 1));
+          return <span className="g-trend-x" key={j} style={{ left: xAt(j, rows.length) + "%" }}>{rows[j].label}</span>;
+        })}
+        <Curves rows={rows} series={series} max={max} />
+        {rows.length > 0 && <TrendCursor rows={rows} series={series} max={max} />}
+      </div>
     </div>
   );
 });
 
-/** The same curves mirrored below the baseline, purely as something for the glass plates to bend. */
+/** Decorative reflection of the same curves, without a second chart store. */
 export const PlotReflection = memo(function PlotReflection({ rows, series }: { rows: Row[]; series: SeriesDef[] }) {
-  const id = useId().replace(/:/g, "");
-  return (
-    <div className="g-reflection" aria-hidden="true">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={rows} margin={{ top: 0, right: 14, left: PLOT_LEFT, bottom: 0 }} accessibilityLayer={false}>
-          <Fills id={id} series={series} top={0.02} bottom={0.2} />
-          <XAxis dataKey="label" hide />
-          <YAxis hide />
-          {series.map((s, i) => (
-            <Area key={s.key} type="monotone" dataKey={s.key} stroke={s.color} strokeOpacity={0.7} strokeWidth={2} fill={`url(#${id}-${i})`} activeDot={false} {...DRAW} />
-          ))}
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  if (rows.length < 2) return null;
+  return <div className="g-reflection" aria-hidden="true">
+    <Curves rows={rows} series={series} max={trendScale(rows, series)} reflection />
+  </div>;
 });
 
 /** A bar segment with a 2px gap above it, so stacked segments separate without outlines. */
@@ -124,6 +172,19 @@ function Segment({ x = 0, y = 0, width = 0, height = 0, fill }: { x?: number; y?
 }
 
 export const BarPlot = memo(function BarPlot({ rows, series, height, format = (v) => fmtTokens(v), tick, axis = true, dense }: PlotProps & { axis?: boolean; dense?: boolean }) {
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!placeholder.current || ready) return;
+    // Reserve space on the first render. Set up the chart after the surrounding
+    // page has laid out, and only once the plot approaches the viewport.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setReady(true);
+    }, { rootMargin: "160px 0px" });
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [ready]);
+  if (!ready) return <div className="g-plot" ref={placeholder} style={{ height }} aria-hidden="true" />;
   return (
     <div style={{ height }} className="g-plot">
       <ResponsiveContainer width="100%" height="100%">
@@ -131,9 +192,9 @@ export const BarPlot = memo(function BarPlot({ rows, series, height, format = (v
           <CartesianGrid vertical={false} />
           <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={24} tickMargin={10} tickFormatter={tick} />
           <YAxis hide={!axis} tickLine={false} axisLine={false} width={PLOT_LEFT} tickFormatter={(v: number) => fmtTokens(v, 1)} />
-          <Tooltip cursor={{ radius: 6 }} content={(p) => <Readout {...(p as TooltipContentProps<number, string>)} series={series} format={format} tick={tick} total />} />
+          <Tooltip cursor={{ radius: 6 }} content={(p) => <Readout {...p} series={series} format={format} tick={tick} total />} />
           {series.map((s) => (
-            <Bar key={s.key} dataKey={s.key} stackId="all" fill={s.color} maxBarSize={24} shape={Segment} {...DRAW} />
+            <Bar key={s.key} dataKey={s.key} stackId="all" fill={s.color} maxBarSize={24} shape={Segment} isAnimationActive={false} />
           ))}
         </BarChart>
       </ResponsiveContainer>

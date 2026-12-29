@@ -18,8 +18,8 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
+from ai_usage_monitor.analytics import agents, exports, live, overview, quota, sessions, usage
 from ai_usage_monitor.analytics import benchmark as bench
-from ai_usage_monitor.analytics import exports, live, overview, quota, sessions, usage
 from ai_usage_monitor.analytics import intelligence as intel
 from ai_usage_monitor.analytics.cache import QueryCache
 from ai_usage_monitor.analytics.diagnostics import diagnostics
@@ -28,7 +28,8 @@ from ai_usage_monitor.api.events import EventHub
 from ai_usage_monitor.repositories.db import SCHEMA_VERSION
 from ai_usage_monitor.repositories.store import current_revision
 from ai_usage_monitor.services.cli_login import LoginError
-from ai_usage_monitor.services.intelligence_suite import SUITE_VERSION
+from ai_usage_monitor.services.codex_models import codex_models
+from ai_usage_monitor.services.intelligence_suite import VERSIONS
 from ai_usage_monitor.services.lifecycle import Lifecycle
 from ai_usage_monitor.services.runtime import Runtime
 from ai_usage_monitor.services.settings import SettingsError
@@ -36,9 +37,11 @@ from ai_usage_monitor.services.speedtest import SpeedTestError
 
 APP_NAME = "ai-usage-monitor"
 APP_VERSION = "0.1.0"
+WINDOW_CLOSE_DELAY = 4.0
 MAX_BODY_BYTES = 64 * 1024
 MUTATION_HEADER = "x-aium-client"
 Provider = Annotated[str, Query(pattern="^(all|codex|claude)$")]
+QuizSuite = Annotated[str, Query(pattern="^(advanced|standard|professional|full|combined|reasoning|knowledge)$")]
 
 
 def _parse_date(value: str | None, name: str) -> date | None:
@@ -63,6 +66,24 @@ def create_app(
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", *extra_hosts}
     same_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     allowed_origins = same_origins | set(cfg.dev_origins)
+    # One live event stream per dashboard. All transitions run on the ASGI loop.
+    windows = 0
+    pending_exit: asyncio.TimerHandle | None = None
+
+    def window_opened() -> None:
+        nonlocal windows, pending_exit
+        windows += 1
+        if pending_exit is not None:
+            pending_exit.cancel()
+            pending_exit = None
+
+    def window_closed() -> None:
+        nonlocal windows, pending_exit
+        windows -= 1
+        if not windows and lifecycle is not None and lifecycle.action is None:
+            # Refresh and short reconnects also tear down the old document.
+            pending_exit = asyncio.get_running_loop().call_later(WINDOW_CLOSE_DELAY, lifecycle.request, "shutdown")
+
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -70,6 +91,8 @@ def create_app(
         try:
             yield
         finally:
+            if pending_exit is not None:
+                pending_exit.cancel()
             await asyncio.to_thread(query_cache.close)
             await asyncio.to_thread(activity_cache.close)
 
@@ -290,6 +313,10 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         return data
 
+    @app.get("/api/v1/codex/models")
+    def get_codex_models() -> dict[str, Any]:
+        return {"items": codex_models()}
+
     @app.get("/api/v1/analytics/models")
     def get_models(
         response: Response,
@@ -342,6 +369,15 @@ def create_app(
             ),
         )
 
+    @app.get("/api/v1/analytics/agents")
+    def get_agents(response: Response, provider: Provider = "all", project: str | None = None,
+                   model: str | None = None, start: str | None = None, end: str | None = None,
+                   family: str | None = None, compact: bool = False) -> dict[str, Any]:
+        s, e = epoch_range(start, end)
+        return cached(response, "agents", (provider, project, model, s, e, family, compact),
+                      lambda: agents.report(conn(), filters(provider, model, project), s, e, family, compact),
+                      max_age=10)
+
     @app.get("/api/v1/sessions")
     def get_sessions(
         response: Response,
@@ -379,6 +415,14 @@ def create_app(
     @app.get("/api/v1/turns/requests")
     def get_turn_requests(turn_key: Annotated[str, Query(min_length=3, max_length=400)]) -> dict[str, Any]:
         return {"items": sessions.turn_requests(conn(), turn_key)}
+
+    @app.get("/api/v1/quotas/history")
+    def quota_history(provider: str, limit_id: str, scope: str, minutes: int = Query(gt=0)) -> list[dict[str, Any]]:
+        from ai_usage_monitor.analytics.quota_history import history
+
+        if provider not in ("codex", "claude"):
+            raise HTTPException(422, "Unsupported provider")
+        return history(conn(), provider, limit_id, scope, minutes)
 
     @app.get("/api/v1/quotas")
     def get_quotas() -> dict[str, Any]:
@@ -459,14 +503,21 @@ def create_app(
     run_id_pattern = re.compile(r"[0-9a-f]{32}")
 
     @app.get("/api/v1/speedtest/status")
-    def speedtest_status(refresh: bool = False) -> dict[str, Any]:
-        return runtime.speedtest.status(refresh)
+    def speedtest_status(refresh: bool = False, fast: bool = False) -> dict[str, Any]:
+        if not fast or refresh:
+            return runtime.speedtest.status(refresh)
+        # /cli-login checks both providers. Share its per-provider cache and lock,
+        # so Codex can become available without waiting for Claude's process.
+        status = runtime.speedtest.status(check_claude=False)
+        if not status["active"]:
+            status["codex_login"] = runtime.cli_login.entry("codex", False)
+        return status
 
     @app.get("/api/v1/speedtest/runs")
     def speedtest_runs(limit: Annotated[int, Query(ge=1, le=500)] = 100) -> dict[str, Any]:
         return {"items": runtime.speedtest.history(limit)}
 
-    async def test_target(request: Request) -> tuple[str, str | None, str | None]:
+    async def test_target(request: Request) -> tuple[str, str | None, str | None, str]:
         """Provider, model and effort of a test the user starts."""
         try:
             body = json.loads(await request.body() or b"{}")
@@ -485,13 +536,16 @@ def create_app(
             raise HTTPException(422, "invalid model id")
         if effort is not None and (not isinstance(effort, str) or not re.fullmatch(r"[a-z]{1,12}", effort)):
             raise HTTPException(422, "invalid effort")
-        return provider, model, effort
+        profile = body.get("profile", "standard")
+        if profile not in ("standard", "quick"):
+            raise HTTPException(422, "invalid speed test profile")
+        return provider, model, effort, profile
 
     @app.post("/api/v1/speedtest/runs")
     async def speedtest_start(request: Request) -> dict[str, Any]:
-        provider, model, effort = await test_target(request)
+        provider, model, effort, profile = await test_target(request)
         try:
-            run = runtime.speedtest.start(provider, model, effort)
+            run = runtime.speedtest.start(provider, model, effort, profile=profile)
         except SpeedTestError as exc:
             raise HTTPException(409 if exc.category == "busy" else 422, exc.message) from exc
         return run.summary()
@@ -526,27 +580,40 @@ def create_app(
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     # -- intelligence test ------------------------------------------------------------------
+    @app.get("/api/v1/library")
+    def question_library() -> list[dict[str, Any]]:
+        # Shared questions appear once. Keep grading keys and CLI instructions server-side.
+        items: dict[str, dict[str, Any]] = {}
+        for suite in ("standard", "advanced", "professional", "full"):
+            for q in runtime.intelligence.suite_questions(suite):
+                item = items.setdefault(q.id, {
+                    "id": q.id, "title": q.title, "category": q.category, "body": q.body, "suites": [],
+                })
+                item["suites"].append(suite)
+        return list(items.values())
+
     @app.get("/api/v1/intelligence")
     def get_intelligence(
-        provider: Provider = "all", model: str | None = None, start: str | None = None, end: str | None = None
+        provider: Provider = "all", model: str | None = None, start: str | None = None, end: str | None = None,
+        suite: QuizSuite = "advanced",
     ) -> dict[str, Any]:
         first, last = epoch_range(start, end)
-        runs = runtime.intelligence.completed(None if provider == "all" else provider, model or None)
+        runs = runtime.intelligence.completed(None if provider == "all" else provider, model or None, suite)
         return {
-            "suite_version": SUITE_VERSION,
+            "suite_version": VERSIONS[suite],
             "min_baseline_runs": intel.MIN_BASELINE_RUNS,
-            "rows": intel.leaderboard(runs, runtime.intelligence.questions, first, last),
+            "rows": intel.leaderboard(runs, runtime.intelligence.suite_questions(suite), first, last),
         }
 
     @app.get("/api/v1/intelligence/status")
-    def intelligence_status() -> dict[str, Any]:
-        return runtime.intelligence.status()
+    def intelligence_status(suite: QuizSuite = "advanced") -> dict[str, Any]:
+        return runtime.intelligence.status(suite)
 
     @app.post("/api/v1/intelligence/runs")
-    async def intelligence_start(request: Request) -> dict[str, Any]:
-        provider, model, effort = await test_target(request)
+    async def intelligence_start(request: Request, suite: QuizSuite = "advanced") -> dict[str, Any]:
+        provider, model, effort, _ = await test_target(request)
         try:
-            run = runtime.intelligence.start(provider, model, effort)
+            run = runtime.intelligence.start(provider, model, effort, suite)
         except SpeedTestError as exc:
             raise HTTPException(409 if exc.category == "busy" else 422, exc.message) from exc
         return run.summary()
@@ -587,7 +654,9 @@ def create_app(
             return
         await ws.accept()
         q = hub.subscribe()
-        await ws.send_json({"type": "hello", "revision": hub.revision, "instance_id": runtime.instance_id})
+        dashboard = origin in same_origins and not cfg.dev_origins and lifecycle is not None
+        if dashboard:
+            window_opened()
 
         async def drain_incoming() -> None:
             while True:
@@ -595,6 +664,7 @@ def create_app(
 
         reader = asyncio.create_task(drain_incoming())
         try:
+            await ws.send_json({"type": "hello", "revision": hub.revision, "instance_id": runtime.instance_id})
             while not reader.done():
                 getter = asyncio.create_task(q.get())
                 done, _ = await asyncio.wait({getter, reader}, return_when=asyncio.FIRST_COMPLETED)
@@ -609,8 +679,12 @@ def create_app(
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            reader.cancel()
+            if dashboard:
+                window_closed()
             hub.unsubscribe(q)
+            reader.cancel()
+            with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
+                await reader
 
     # -- static dashboard -----------------------------------------------------------------------
     if static_dir is not None and (static_dir / "index.html").is_file():

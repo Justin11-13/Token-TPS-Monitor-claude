@@ -17,6 +17,7 @@ from ai_usage_monitor.analytics.stats import mean, quantile
 from ai_usage_monitor.analytics.tokens import cache_hit_rate
 from ai_usage_monitor.analytics.tps import MIN_GENERATION_SECONDS
 from ai_usage_monitor.analytics.usage import PROVIDERS, UNKNOWN_MODEL, Filters
+from ai_usage_monitor.repositories.speed_samples import ANSWER_ONLY, PROFILE, SPEED_SOURCE
 
 GROUPINGS = {
     "model": ("provider", "model", "model_mixed", "method"),
@@ -186,6 +187,8 @@ def _speed_test_rows(
     if metric not in SPEED_TEST_COLUMNS or f.project:  # a speed test belongs to no project
         return []
     tps, quality, ms = SPEED_TEST_COLUMNS[metric]
+    if metric == "generation":
+        tps = f"CASE WHEN {ANSWER_ONLY} THEN NULL ELSE generation_tps END"
     clauses = ["status = 'done'"]
     params: list[float | str] = []
     for clause, value in (("started_at >= ?", start), ("started_at < ?", end)):
@@ -201,9 +204,10 @@ def _speed_test_rows(
         clauses.append("model = ?")
         params.append(f.model)
     return conn.execute(
-        "SELECT provider, model, 0 AS model_mixed, provider || '.speedtest' AS method, effort, NULL AS speed,"
+        "SELECT provider, model, 0 AS model_mixed, provider || "
+        f"CASE WHEN {PROFILE} = 'quick' THEN '.quick.speedtest' ELSE '.speedtest' END AS method, effort, NULL AS speed,"
         f" {tps} AS tps, {quality} AS quality, NULL AS reason, output_tokens, {ms} / 1000.0 AS seconds, ttft_ms,"
-        f" 1 AS request_count FROM speed_tests WHERE {' AND '.join(clauses)}",
+        f" 1 AS request_count FROM {SPEED_SOURCE} WHERE {' AND '.join(clauses)}",
         params,
     ).fetchall()
 

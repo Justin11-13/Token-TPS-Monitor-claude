@@ -1,0 +1,6 @@
+AA-Omniscience Public v1.1
+Source: Artificial Analysis, https://huggingface.co/datasets/ArtificialAnalysis/AA-Omniscience-Public-v1.1
+Original file: AA-Omniscience_dataset_public.csv (renamed, contents unchanged).
+Distributed under Apache License 2.0, see LICENSE.txt.
+The fixed 12-question selection, instructions and exact-match scoring are local to AI Usage Monitor.
+This is not an official Artificial Analysis Intelligence Index result.

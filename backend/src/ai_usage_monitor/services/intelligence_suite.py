@@ -8,16 +8,23 @@ results of different versions are never pooled.
 
 from __future__ import annotations
 
+import csv
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
-SUITE_VERSION = 1
+SUITE_VERSION = 10
+VERSIONS = {
+    "standard": 8, "advanced": SUITE_VERSION, "professional": 11, "full": 12,
+    "combined": 8, "reasoning": 7, "knowledge": 9,
+}
 
-CATEGORIES = ("Calculation", "Counting", "Logic", "Code tracing", "State tracking", "Planning")
+REASONING_CATEGORIES = ("Calculation", "Counting", "Logic", "Code tracing", "State tracking", "Planning")
 
 _RULES = (
-    "Work this out yourself, step by step. Do not use any tools, do not run code and do not read files. "
-    "End your reply with one last line in exactly this form, with nothing after it:\nANSWER: <{form}>"
+    "Solve the question using any available tools you find useful, including web research or computation. "
+    "You may explain your reasoning and cite sources. Give your best answer even if uncertain. "
+    "For automatic scoring, it helps to put the conclusion on its own line: ANSWER: <{form}>"
 )
 
 
@@ -35,7 +42,7 @@ class Question:
         return f"{self.body}\n\n{_RULES.format(form=self.form)}"
 
 
-QUESTIONS: tuple[Question, ...] = (
+REASONING: tuple[Question, ...] = (
     Question(
         id="modular-power",
         title="Modular power",
@@ -213,7 +220,12 @@ QUESTIONS: tuple[Question, ...] = (
     ),
 )
 
-_ANSWER = re.compile(r"ANSWER[\s*_`]*[:：](.*)", re.IGNORECASE)
+_ANSWER = re.compile(
+    r"^[ \t#>*_\x60-]*(?:(?:the )?(?:final )?(?:answer|result)(?: is\b|[ *_\x60]*[:：])"
+    r"|(?:最终)?(?:答案|结果)[是为：:])[*_\x60 \t]*(?:\n)?(.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CITATIONS = re.compile(r"(?:【[^】]*】|cite[^]*|\[\d+\]\(https?://[^)]*\))")
 _NOISE = re.compile(r"\\?boxed|\.(?!\d)|(?<=[A-Z])\s*-|[\s,*_`$'\"<>()\[\]{}\\]", re.IGNORECASE)
 
 
@@ -222,9 +234,135 @@ def normalise(value: str) -> str:
     return _NOISE.sub("", value).upper()
 
 
+# Fixed, short-answer items from Artificial Analysis AA-Omniscience Public v1.1.
+# IDs, not CSV order, define the local benchmark. Only the selected questions go to the CLI.
+DOMAINS = {
+    "Science Engineering and Mathematics": "Science",
+    "Software Engineering": "Software",
+    "Finance": "Finance",
+    "Health": "Health",
+    "Humanities and Social Sciences": "Humanities",
+    "Law": "Law",
+}
+SELECTION = (
+    (56, "Complex residue", "signed integer"), (23, "UV index revision", "year"),
+    (109, "Python signatures", "major.minor only"), (88, "Java interfaces", "integer"),
+    (154, "Corn price", "dollars as a decimal"), (156, "MIRS launch", "year"),
+    (209, "Robotic instruments", "year"), (205, "Clinical history", "full name"),
+    (224, "Zhu Xi", "year"), (244, "Athenian orator", "name"),
+    (285, "Judicial Code", "section number only"), (259, "House vote", "for-against, using a hyphen"),
+)
+
+
+# Each group adds one puzzle per skill. Stable inputs and computed keys keep runs reproducible.
+def _puzzles() -> tuple[Question, ...]:
+    puzzles: list[Question] = []
+    for n in range(1, 9):
+        def add(skill: int, title: str, body: str, answer: int | str, index: int = n) -> None:
+            puzzles.append(Question(
+                f"puzzle-{skill}-{index}", f"{title} {index}", REASONING_CATEGORIES[skill],
+                body, "integer only" if isinstance(answer, int) else "letters only, in order", str(answer),
+            ))
+
+        a, b = 7 + n, 4 * n + 11
+        x, y = a, b
+        for _ in range(7):
+            x, y = y, 2 * y + x - n
+        add(0, "Sequence", f"Start with {a}, {b}. Each next term is twice the last plus the "
+            f"previous term minus {n}. What is term 9 (first term is term 1)?", y)
+
+        limit = 1234 + n * 131
+        add(1, "Page numbers", f"How many times does digit {n} appear when printing page numbers "
+            f"1 through {limit}, inclusive, without leading zeros?",
+            sum(str(i).count(str(n)) for i in range(1, limit + 1)))
+
+        order = ("BGFACEDH", "CDAHBGFE", "FCBGDEHA", "HEGDBAFC",
+                 "GAEBCHFD", "EAFBHDCG", "DBHCEFAG", "AHDEGFCB")[n - 1]
+        clues = [f"{order[i]} before {order[i+1]}" for i in (4, 1, 6, 3, 0, 5, 2)]
+        add(2, "Finish order", "Eight runners finish without ties. " + ", ".join(sorted(clues))
+            + f". Write the finish order excluding {order[2]} and {order[5]}.",
+            order.replace(order[2], "").replace(order[5], ""))
+
+        value = a
+        for i in range(1, 13):
+            value = value // 2 + i if value % 2 == 0 else value * 3 - n
+        add(3, "Branch trace", f"What does this Python print?\nv = {a}\nfor i in range(1, 13):\n"
+            f"    v = v // 2 + i if v % 2 == 0 else v * 3 - {n}\nprint(v)", value)
+
+        deck = "ABCDEFGH"
+        moves = [(n * i + i * i + n // 8) % 7 + 2 for i in range(1, 10)]
+        for size in moves:
+            deck = deck[:size][::-1] + deck[size:]
+        add(4, "Deck flips", "From top to bottom, a deck reads ABCDEFGH. Reverse the top k cards "
+            f"for each successive k in {moves}. Give the final deck from top to bottom.", deck)
+
+        values = [((i + n) * (17 + n) + i * i) % 53 + 5 for i in range(12)]
+        skip = take = 0
+        for reward in values:
+            skip, take = max(skip, take), skip + reward
+        add(5, "Shift selection", f"Daily pay over 12 days is {values}. You cannot work on two "
+            "consecutive days. What is the maximum total pay?", max(skip, take))
+    return tuple(puzzles)
+
+
+_EXTRA_IDS = (
+    (2, 14, 29, 4, 11, 17, 22, 34), (62, 76, 90, 65, 68, 70, 83, 92),
+    (122, 135, 149, 124, 129, 137, 141, 145), (167, 177, 195, 169, 174, 182, 188, 199),
+    (212, 217, 225, 214, 216, 219, 221, 227), (263, 278, 292, 270, 272, 280, 286, 290),
+)
+_ORIGINAL = {key: (title, form) for key, title, form in SELECTION}
+
+
+def _short_answer(text: str) -> str:
+    return " ".join(text.strip().strip("\x60").replace("−", "-").replace("–", "-").split()).casefold()
+
+
+def _knowledge() -> dict[int, Question]:
+    path = Path(__file__).with_name("aa_public") / "omniscience-v1.1.csv"
+    bank = {}
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        for row in csv.DictReader(source):
+            key = int(row["question_id"])
+            title, form = _ORIGINAL.get(key, (f"{row['subtopic']} · AA {key}", "short answer only"))
+            normalize = normalise if key in _ORIGINAL else _short_answer
+            bank[key] = Question(f"aa-{key}", title, DOMAINS[row["domain"]], row["question"],
+                                 form, normalize(row["answer"]))
+    return bank
+
+
+_BANK = _knowledge()
+_EXTRA = _puzzles()
+KNOWLEDGE = tuple(_BANK[key] for key in _ORIGINAL)
+STANDARD = REASONING + KNOWLEDGE
+QUESTIONS = STANDARD + _EXTRA[:18] + tuple(_BANK[k] for group in _EXTRA_IDS for k in group[:3])
+PROFESSIONAL = QUESTIONS + _EXTRA[18:] + tuple(_BANK[k] for group in _EXTRA_IDS for k in group[3:])
+FULL = tuple(_BANK[k] for k in sorted(_BANK))
+CATEGORIES = (*REASONING_CATEGORIES, *DOMAINS.values())
+
+
 def grade(question: Question, reply: str) -> str:
-    """``correct``, ``wrong`` or ``no_answer`` (the reply does not have the requested last line)."""
-    found = [value for value in map(normalise, _ANSWER.findall(reply)) if value]
-    if not found:
+    """Use the last explicit conclusion, falling back to a standalone answer."""
+    reply = reply.replace("\r\n", "\n")
+    marked = _ANSWER.findall(reply)
+    lines = [line.strip() for line in reply.splitlines() if line.strip() and _CITATIONS.sub("", line).strip()]
+    value = marked[-1] if marked else lines[-1] if lines else ""
+    value = _CITATIONS.sub("", value).strip("*_` ").rstrip(".。").strip("*_` ")
+    # Unwrap a single placeholder, preserving comparisons and punctuation inside the answer.
+    if value.startswith("<") and value.endswith(">"):
+        value = value[1:-1].strip("*_` .\u3002")
+    if not value or value.casefold() in {"unknown", "i don't know", "不知道"}:
         return "no_answer"
-    return "correct" if found[-1] == question.expected else "wrong"
+    if question.id.startswith("aa-") and question not in KNOWLEDGE:
+        return "correct" if _short_answer(value) == question.expected.strip("*_` .。") else "wrong"
+    value = normalise(value)
+    if not value:
+        return "no_answer"
+    if question.id.startswith("aa-"):
+        value = value.replace("−", "-").replace("–", "-")
+        if question.id == "aa-109":
+            value = value.removeprefix("PYTHON")
+        elif question.id == "aa-154":
+            value = value.removeprefix("USD").removesuffix("USD")
+        elif question.id == "aa-285":
+            value = value.removeprefix("SECTION").removeprefix("§")
+    return "correct" if value == question.expected else "wrong"

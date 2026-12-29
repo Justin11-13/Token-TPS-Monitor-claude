@@ -1,6 +1,31 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 import type { ProviderFilter } from "./types";
+
+const key = "aium.ai";
+const listeners = new Set<() => void>();
+function parseProvider(raw: string | null): ProviderFilter {
+  return raw === "codex" || raw === "claude" ? raw : "all";
+}
+
+let mode = parseProvider(localStorage.getItem(key));
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function updateMode(next: ProviderFilter) {
+  mode = next;
+  listeners.forEach((listener) => listener());
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === key || event.key === null) updateMode(parseProvider(localStorage.getItem(key)));
+});
+
+export function useAiMode() {
+  return useSyncExternalStore(subscribe, () => mode);
+}
 
 export interface GlobalFilters {
   provider: ProviderFilter;
@@ -11,9 +36,21 @@ export interface GlobalFilters {
 /** Global filters live in the URL so every page and refresh shows the same scope. */
 export function useFilters() {
   const [params, setParams] = useSearchParams();
-  const raw = params.get("provider");
-  const provider: ProviderFilter = raw === "codex" || raw === "claude" ? raw : "all";
-  const model = params.get("model");
+  const ai = useAiMode();
+  const requested = parseProvider(params.get("provider"));
+  const provider = ai === "all" ? requested : ai;
+  const model = requested !== "all" && requested !== provider ? null : params.get("model");
+  function setAi(next: ProviderFilter) {
+    if (ai === next) return;
+    localStorage.setItem(key, next);
+    updateMode(next);
+    setParams((prev) => {
+      const params = new URLSearchParams(prev);
+      params.delete("provider");
+      params.delete("model");
+      return params;
+    }, { replace: true });
+  }
   const project = params.get("project");
   const filters = useMemo<GlobalFilters>(() => ({ provider, model, project }), [provider, model, project]);
   const setFilter = useCallback(
@@ -38,5 +75,5 @@ export function useFilters() {
       return next;
     }, { replace: true });
   }, [setParams]);
-  return { filters, setFilter, resetFilters };
+  return { ai, setAi, filters, setFilter, resetFilters };
 }

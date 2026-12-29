@@ -14,6 +14,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5710,
     strictPort: true,
+    // Concurrent builds and test reports must not reload an in-flight Playwright page.
+    ...(process.env.AIUM_E2E_PORT ? { watch: null, hmr: false } : {}),
     proxy: {
       "/api": { target: backend, changeOrigin: true, ws: true },
     },

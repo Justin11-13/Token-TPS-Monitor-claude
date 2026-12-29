@@ -25,7 +25,7 @@ createRoot(document.getElementById("root")!).render(
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={150}>
           <RestartProvider>
-            <BrowserRouter>
+            <BrowserRouter useTransitions={false}>
               <App />
             </BrowserRouter>
           </RestartProvider>

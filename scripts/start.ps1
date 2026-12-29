@@ -4,8 +4,8 @@
 
 .DESCRIPTION
   Identity is verified through the instance file and /api/v1/health; a PID or an occupied port is never
-  treated as proof, and no process is ever terminated. Closing the dashboard window does not stop the
-  collector; use stop.ps1 or the dashboard's Restart / Exit actions.
+  treated as proof, and no process is ever terminated. Closing the last dashboard window stops the
+  collector and exits the backend after a short reconnect grace period.
 #>
 [CmdletBinding()]
 param(

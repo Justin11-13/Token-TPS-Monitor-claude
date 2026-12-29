@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { LinkState } from "@/hooks/useLiveUpdates";
 import { api } from "@/lib/api";
@@ -17,11 +18,11 @@ export function useBackendStatus(link: LinkState) {
   const paused = health.data?.paused;
   const tone = health.isError ? "bad" : link !== "live" ? "warn" : paused ? "warn" : "ok";
   const label = health.isError
-    ? "Backend offline"
+    ? tr("Backend offline")
     : importing
       ? `Importing ${c && c.bytes_total ? Math.round((c.bytes_done / c.bytes_total) * 100) : 0}%`
       : paused
-        ? "Collection paused"
-        : link === "live" ? "Live" : "Reconnecting";
+        ? tr("Collection paused")
+        : link === "live" ? tr("Live") : tr("Reconnecting");
   return { health, collector: c, importing, paused, tone, label, toggle, restart, restarting: phase !== "idle" } as const;
 }

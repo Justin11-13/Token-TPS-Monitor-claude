@@ -18,6 +18,7 @@ import type {
   SettingsValues,
   CliLogins,
   ProviderId,
+  SpeedProfile,
   SpeedRunSummary,
   SpeedTestRow,
   SpeedTestStatus,
@@ -48,7 +49,7 @@ export function query(params: Params): string {
 // Share only in-flight GETs; freshness and errors remain under React Query's control.
 const pendingReads = new Map<string, Promise<unknown>>();
 
-function get<T>(path: string, params: Params = {}): Promise<T> {
+export function get<T>(path: string, params: Params = {}): Promise<T> {
   const url = `/api/v1/${path}${query(params)}`;
   const pending = pendingReads.get(url);
   if (pending) return pending as Promise<T>;
@@ -125,16 +126,16 @@ export const api = {
   updates: (refresh = false) => get<UpdateStatus>("updates", { refresh: refresh || null }),
   pause: () => send<{ paused: boolean }>("POST", "collector/pause"),
   resume: () => send<{ paused: boolean }>("POST", "collector/resume"),
-  speedtestStatus: (refresh = false) => get<SpeedTestStatus>("speedtest/status", { refresh: refresh || null }),
+  speedtestStatus: (refresh = false) => get<SpeedTestStatus>("speedtest/status", { refresh: refresh || null, fast: !refresh || null }),
   speedtestRuns: () => get<{ items: SpeedTestRow[] }>("speedtest/runs", { limit: 200 }),
-  startSpeedtest: (p: { provider: string; model?: string | null; effort?: string | null }) =>
+  startSpeedtest: (p: { provider: string; model?: string | null; effort?: string | null; profile: SpeedProfile }) =>
     send<SpeedRunSummary>("POST", "speedtest/runs", p),
   cancelSpeedtest: (runId: string) => send<{ cancelled: boolean }>("POST", `speedtest/runs/${runId}/cancel`),
-  intelligence: (p: FilterParams & { start?: string; end?: string }) =>
-    get<IntelligenceBoard>("intelligence", { provider: p.provider, model: p.model, start: p.start, end: p.end }),
-  intelligenceStatus: () => get<IntelligenceStatus>("intelligence/status"),
-  startIntelligence: (p: { provider: string; model?: string | null; effort?: string | null }) =>
-    send<IntelligenceRun>("POST", "intelligence/runs", p),
+  intelligence: (p: FilterParams & { start?: string; end?: string; suite?: string }) =>
+    get<IntelligenceBoard>("intelligence", { suite: p.suite, provider: p.provider, model: p.model, start: p.start, end: p.end }),
+  intelligenceStatus: (suite: string) => get<IntelligenceStatus>("intelligence/status", { suite: suite === "advanced" ? null : suite }),
+  startIntelligence: (p: { provider: string; model?: string | null; effort?: string | null }, suite: string) =>
+    send<IntelligenceRun>("POST", suite === "advanced" ? "intelligence/runs" : "intelligence/runs?suite=" + encodeURIComponent(suite), p),
   cancelIntelligence: (runId: string) => send<{ cancelled: boolean }>("POST", `intelligence/runs/${runId}/cancel`),
   cliLogin: (refresh = false) => get<CliLogins>("cli-login", { refresh: refresh || null }),
   openCliLogin: (provider: ProviderId) => send<{ provider: ProviderId; window_open: boolean }>("POST", `cli-login/${provider}`),

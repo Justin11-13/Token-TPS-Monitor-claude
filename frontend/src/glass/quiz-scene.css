@@ -1,0 +1,162 @@
+.quiz-scene {
+  --signal: #7feaff;
+  --soft-ink: color-mix(in srgb, var(--accent-ink) 74%, var(--foreground));
+  display: grid;
+  grid-template-columns: clamp(200px, 24vw, 308px) minmax(0, 1fr);
+  align-items: center;
+  gap: 0 clamp(14px, 2vw, 38px);
+  position: relative;
+  isolation: isolate;
+  margin-top: 18px;
+  padding: 6px 20px 6px 8px;
+  min-height: 158px;
+  border-radius: 32px;
+  background:
+    radial-gradient(ellipse at 12% 88%, color-mix(in srgb, var(--accent-ink) 14%, transparent), transparent 57%),
+    color-mix(in srgb, var(--trough) 56%, transparent);
+  box-shadow: inset 0 1px var(--rim), inset 0 -1px var(--rim-low);
+}
+.quiz-scene[data-provider="claude"] { --signal: #ffce86; }
+.quiz-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: .23;
+  background: radial-gradient(circle, var(--soft-ink) .8px, transparent 1px) 0 0 / 16px 16px;
+  mask-image: linear-gradient(90deg, #000, transparent 38%);
+}
+.quiz-desk { display: block; width: 100%; color: var(--soft-ink); }
+.quiz-copy { min-width: 0; padding: 14px 0; }
+.quiz-caption, .quiz-phase { display: flex; align-items: center; gap: 9px; font-size: 13px; }
+.quiz-caption { flex-wrap: wrap; color: var(--soft-ink); font-weight: 600; }
+.quiz-caption > span { color: var(--muted-foreground); font-weight: 500; }
+.quiz-copy h3 { font-size: clamp(20px, 2vw, 27px); line-height: 1.22; letter-spacing: -.025em; font-weight: 600; margin: 5px 0 7px; }
+.quiz-copy .g-quiet { line-height: 1.65; }
+.quiz-body { max-height: 5.8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; font-size: 14px; border-radius: 5px; }
+.quiz-phase { margin-top: 9px; color: var(--muted-foreground); }
+.quiz-phase .num { font-variant-numeric: tabular-nums; }
+.quiz-bars { display: flex; height: 15px; gap: 2px; align-items: center; }
+.quiz-bars i { width: 3px; height: 100%; border-radius: 3px; background: var(--accent-ink); transform: scaleY(.52); }
+.quiz-body:focus-visible { outline: 2px solid var(--soft-ink); outline-offset: 3px; }
+@media (max-width: 850px) {
+  .quiz-scene { grid-template-columns: minmax(156px, 33%) minmax(0, 1fr); padding: 8px 16px 10px 4px; gap: 0 10px; }
+  .quiz-copy { padding: 6px 0; }
+  .quiz-caption { gap: 1px 8px; }
+  .quiz-body { max-height: 5.8em; font-size: 13px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quiz-head { transform-origin: 145px 106px; animation: desk-look 5.7s ease-in-out infinite; }
+  .quiz-eyes { transform-origin: 150px 76px; animation: desk-blink 4.4s ease-in-out infinite; }
+  .quiz-symbol { transform-origin: 236px 37px; animation: desk-thought 3.5s ease-in-out infinite; }
+  .quiz-copy h3, .quiz-body { animation: desk-arrive .45s var(--lead) both; }
+  .quiz-scene:not([data-action="rest"]) .quiz-head { animation: desk-read 3.6s ease-in-out infinite; }
+  .quiz-scene:is([data-action="weigh"],[data-action="roll"],[data-action="shuffle"]) .quiz-head { animation: desk-follow 3s ease-in-out infinite; }
+  .quiz-scene:not([data-action="rest"]) .quiz-bars i { animation: desk-meter .86s ease-in-out infinite alternate; }
+  .desk-task { animation: desk-arrive .32s var(--lead) both; }
+  .desk-tap { animation: desk-tap 2s ease-in-out infinite; }
+  .desk-display { animation: desk-flash .5s steps(2) infinite; }
+  .desk-slide { animation: desk-slide 2.4s ease-in-out infinite; }
+  .desk-weigh { animation: desk-weigh 3s ease-in-out infinite; }
+  .desk-type { animation: desk-type .72s ease-in-out infinite; }
+  .desk-scan { animation: desk-scan 1.44s steps(4) infinite; }
+  .desk-front { animation: desk-front 3s ease-in-out infinite; }
+  .desk-back { animation: desk-back 3s ease-in-out infinite; }
+  .desk-roll { animation: desk-roll 3s ease-in-out infinite; }
+  .desk-push { animation: desk-push 3s ease-in-out infinite; }
+  .desk-task .opposite { animation-delay: -1.5s; }
+  .desk-type.opposite { animation-delay: -.36s; }
+  .desk-trace { animation: desk-trace 3s linear infinite; }
+  .desk-route { stroke-dasharray: 1; animation: desk-route 3s linear infinite; }
+  .desk-pack { animation: desk-pack 3.5s ease-in-out infinite; }
+  .quiz-bars i:nth-child(2) { animation-delay: -.42s !important; }
+  .quiz-bars i:nth-child(3) { animation-delay: -.7s !important; }
+  .quiz-bars i:nth-child(4) { animation-delay: -.21s !important; }
+  .g-quiz li svg { animation: desk-check .52s cubic-bezier(.2,1.6,.35,1) both; }
+}
+@keyframes desk-arrive { from { opacity: 0; transform: translateY(9px); } }
+@keyframes desk-check { 0% { transform: scale(.35); } 45% { transform: scale(1.22); } 75% { transform: scale(.95); } }
+@keyframes desk-look { 0%,100% { transform: rotate(-4deg); } 45%,62% { transform: translateY(-3px) rotate(3deg); } }
+@keyframes desk-blink { 0%,32%,36%,77%,81%,100% { transform: scaleY(1); } 34%,79% { transform: scaleY(.08); } }
+@keyframes desk-read {
+  0%,100% { transform: translate(-4px,4px) rotate(-6deg); }
+  30%,66% { transform: translate(3px,6px) rotate(5deg); }
+  77%,85% { transform: translate(2px,-1px) rotate(2deg); }
+}
+@keyframes desk-thought { 0%,100% { transform: translateY(3px) rotate(3deg); } 50% { transform: translateY(-3px) rotate(-3deg); } }
+@keyframes desk-meter { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
+@keyframes desk-follow { 0%,100% { transform: translate(-6px,2px) rotate(-9deg) } 50% { transform: translate(6px,3px) rotate(9deg) } }
+@keyframes desk-tap {
+  0%,100% { transform: translate(0,0) } 12% { transform: translate(-9px,-9px) }
+  25% { transform: translate(-17px,0) } 38% { transform: translate(-25px,-9px) }
+  50% { transform: translate(-34px,0) } 62% { transform: translate(-43px,-9px) }
+  75% { transform: translate(-51px,0) } 88% { transform: translate(-24px,-13px) }
+}
+@keyframes desk-flash { 50% { opacity: .4 } }
+@keyframes desk-slide { 0%,20%,100% { transform: translateX(0) } 52%,68% { transform: translateX(35px) } }
+@keyframes desk-weigh { 0%,100% { transform: translateY(-13px) } 50% { transform: translateY(14px) } }
+@keyframes desk-type { 0%,100% { transform: translate(-5px,7px) } 25% { transform: translateY(-4px) } 52% { transform: translate(7px,8px) } 76% { transform: translateY(-2px) } }
+@keyframes desk-scan { to { transform: translateY(28px) } }
+@keyframes desk-front { 25%,75% { transform: translate(43px,10px) } 47%,53% { transform: translate(86px) } }
+@keyframes desk-back { 25%,75% { transform: translate(-43px,-18px) } 47%,53% { transform: translate(-86px) } }
+@keyframes desk-roll { 0%,100% { transform: translate(0) rotate(0deg) } 25%,75% { transform: translate(28px,-19px) rotate(135deg) } 47%,53% { transform: translate(56px) rotate(270deg) } }
+@keyframes desk-push { 0%,100% { transform: translate(5px,-4px) } 12%,88% { transform: translate(-8px,2px) } }
+@keyframes desk-trace { 0%,100% { transform: translate(0) } 25% { transform: translate(29px,-16px) } 45% { transform: translate(53px,-4px) } 65%,76% { transform: translate(79px,-15px) } 89% { transform: translate(42px,-29px) } }
+@keyframes desk-route { 0%,100% { stroke-dashoffset: 1 } 65%,78% { stroke-dashoffset: 0; opacity: 1 } 90% { stroke-dashoffset: 0; opacity: 0 } }
+@keyframes desk-pack { 0%,100% { transform: translate(0) } 18%,82% { transform: translateY(-30px) } 34%,66% { transform: translate(-54px,-37px) } 44%,56% { transform: translate(-54px,-27px) } }
+
+.quiz-desks[data-parallel="true"] {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.quiz-desks[data-parallel="true"] .quiz-scene { margin-top: 0; }
+@media (min-width: 1130px) {
+  .quiz-desks[data-parallel="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quiz-desks[data-parallel="true"] .quiz-scene {
+    grid-template-columns: minmax(160px, 36%) minmax(0, 1fr);
+    gap: 12px;
+    padding: 8px 18px 8px 4px;
+  }
+  .quiz-desks[data-parallel="true"] .quiz-copy h3 { font-size: clamp(20px, 1.55vw, 25px); }
+}
+
+.quiz-selector { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px; margin: 10px 0 22px; }
+.quiz-selector p { flex: 1 1 350px; line-height: 1.55; }
+.quiz-selector .g-segmented > button { padding-inline: clamp(8px, 1.2vw, 16px); font-size: clamp(13px, 1.6vw, 16px); }
+.is-iq .g-speed-value { font-size: 19px; white-space: nowrap; }
+.g-iq-questions { max-height: 50vh; overflow-y: auto; scrollbar-width: thin; }
+.g-quiz:is([data-count="60"], [data-count="120"], [data-count="300"]) > ol {
+  grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 4px;
+}
+.g-quiz[data-count="300"] > ol { grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 3px; }
+.g-quiz[data-count="300"] li { height: 16px; border-radius: 5px; }
+.g-quiz[data-count="300"] li svg { width: 12px; height: 12px; }
+.g-quiz[data-count] > ol { grid-auto-flow: row; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.quiz-body { scrollbar-width: thin; scrollbar-color: var(--soft-ink) transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .desk-orbit { animation: desk-orbit 5s linear infinite; }
+  .orbit-left, .orbit-right { animation: orbit-hand 2.5s ease-in-out infinite; }
+  .orbit-right { animation-delay: -1.25s; }
+  .desk-build { animation: desk-build 2.8s ease-in-out infinite; }
+  .desk-coins { animation: desk-coins 2.6s ease-in-out infinite; }
+  .desk-pulse { animation: desk-pulse 2s linear infinite; stroke-dasharray: 1; }
+  .pulse-heart { transform-origin: 216px 107px; animation: pulse-heart 1s ease-in-out infinite; }
+  .pulse-hand { animation: pulse-hand 1s ease-in-out infinite; }
+  .desk-read-page { transform-origin: 147px 125px; animation: desk-read-page 3s ease-in-out infinite; }
+  .page-hand { animation: page-hand 3s ease-in-out infinite; }
+  .desk-judge { transform-origin: 194px 126px; animation: desk-judge 2.2s ease-in-out infinite; }
+  .judge-spark { animation: judge-spark 2.2s linear infinite; }
+}
+@keyframes desk-orbit { to { transform: rotate(360deg) } }
+@keyframes orbit-hand { 0%,100% { transform: translateY(-11px) } 50% { transform: translateY(9px) } }
+@keyframes desk-build { 0%,100% { transform: translate(44px,-24px) } 30%,76% { transform: translate(37px,0) } 48%,66% { transform: translate(0) } }
+@keyframes desk-coins { 0%,100% { transform: translate(39px,18px) } 30%,75% { transform: translate(23px,-17px) } 49%,60% { transform: translate(0) } }
+@keyframes desk-pulse { 0% { stroke-dashoffset: 1 } 70%,88% { stroke-dashoffset: 0; opacity: 1 } 100% { opacity: 0; stroke-dashoffset: 0 } }
+@keyframes pulse-heart { 12%,33% { transform: scale(1.2) } 0%,24%,54%,100% { transform: scale(.95) } }
+@keyframes pulse-hand { 12%,33% { transform: translateY(-4px) } }
+@keyframes desk-read-page { 0%,16% { transform: scaleX(1) } 45% { transform: scale(.03,1.36) } 74%,88% { transform: scaleX(-1); opacity: 1 } 95% { transform: scaleX(-1); opacity: 0 } 100% { opacity: 0 } }
+@keyframes page-hand { 0%,16%,100% { transform: translate(0) } 45% { transform: translate(-45px,-23px) } 74% { transform: translate(-84px,-4px) } 88% { transform: translate(-49px,-8px) } }
+@keyframes desk-judge { 0%,100% { transform: rotate(12deg) } 35% { transform: rotate(43deg) } 49%,62% { transform: rotate(0deg) } 56% { transform: rotate(8deg) } }
+@keyframes judge-spark { 0%,48%,69%,100% { opacity: 0 } 49%,60% { opacity: 1 } }
