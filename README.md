@@ -38,6 +38,8 @@
 
 ## 更新提醒与升级
 
+> **找不到更新开关？** 早期随仓库提供的 EXE 没有更新检查功能。请先退出旧版，手动[下载最新版 EXE](https://github.com/Justin11-13/Token-TPS-Monitor-claude/releases/latest/download/AI-Usage-Monitor.exe) 并替换旧文件，再开启后续提醒。
+
 在 **Settings → Updates** 打开 **Check for new versions**，点击 **Check now** 可立即检查。此功能默认关闭。开启后，应用在面板打开期间每天检查一次 GitHub 正式版，失败后约一小时重试。
 
 发现更高版本时，页面顶部会出现版本号和发布链接。忽略只对该版本生效。应用不会自动下载或安装更新。
