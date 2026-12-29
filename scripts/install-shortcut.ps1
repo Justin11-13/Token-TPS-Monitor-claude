@@ -3,7 +3,7 @@
   Create (or replace) the desktop shortcut that opens AI Usage Monitor without any console window.
 
 .DESCRIPTION
-  The shortcut runs `pythonw.exe -m ai_usage_monitor launch --browser chrome` from the backend environment:
+  The shortcut runs `pythonw.exe -m ai_usage_monitor launch --browser auto` from the backend environment:
   pythonw has no console, so no PowerShell / Windows Terminal window appears. The launcher starts the
   backend only if this app's verified instance is not already running, then opens the dashboard.
   An existing shortcut with the same name is replaced.
@@ -34,10 +34,10 @@ if (Test-Path $path) {
 }
 $link = $shell.CreateShortcut($path)
 $link.TargetPath = $pythonw
-$link.Arguments = '-m ai_usage_monitor launch --browser chrome'
+$link.Arguments = '-m ai_usage_monitor launch --browser auto'
 $link.WorkingDirectory = $backend
 $link.IconLocation = "$icon,0"
-$link.Description = 'AI Usage Monitor - Chrome dashboard for local Codex and Claude usage'
+$link.Description = 'AI Usage Monitor - Dashboard for local Codex and Claude usage'
 $link.WindowStyle = 7
 $link.Save()
 

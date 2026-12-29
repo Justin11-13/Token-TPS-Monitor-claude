@@ -32,7 +32,7 @@ function Get-Health([int]$p) {
 function Open-Dashboard([int]$p) {
     if ($NoBrowser) { return }
     # Share the windowless launcher's browser selection, instance validation and fresh-document URL.
-    $openArguments = @('-m', 'ai_usage_monitor', '--data-dir', "`"$DataDir`"", 'launch', '--port', "$p", '--browser', 'chrome')
+    $openArguments = @('-m', 'ai_usage_monitor', '--data-dir', "`"$DataDir`"", 'launch', '--port', "$p", '--browser', 'auto')
     Start-Process -FilePath $python -ArgumentList $openArguments -WorkingDirectory $backend -WindowStyle Hidden | Out-Null
 }
 

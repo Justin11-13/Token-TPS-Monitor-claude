@@ -2,6 +2,8 @@
 
 Windows 本地监控 OpenAI Codex 与 Anthropic Claude Code 的 Token 用量、TPS、模型对比和可观察额度。只有 Windows 桌面版，没有手机版本。只读本机日志，默认无需 API Key、不联网、不保存 prompts / 代码 / 凭据。设计与验收标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，开发规则见 [AGENTS.md](AGENTS.md)，日志字段契约见 [docs/data-sources.md](docs/data-sources.md)。
 
+**下载了源码 ZIP 或使用 git clone？** 请按[从源码运行](#从源码运行)中的一条命令安装并启动当前源码。
+
 ![Overview 页面，图中为合成的演示数据](docs/images/overview.png)
 
 ## 下载即用（.exe）
@@ -56,14 +58,15 @@ release/    已构建的 AI-Usage-Monitor.exe
 
 ## 从源码运行
 
+Windows 10 / 11 x64 首次安装需要联网。解压 GitHub 的 **Download ZIP**，或用 Git 克隆仓库。在含有 `setup.ps1` 的项目根目录打开 PowerShell，运行一条命令：
+
 ```powershell
-git clone https://github.com/Justin11-13/Token-TPS-Monitor-claude.git
-cd Token-TPS-Monitor-claude
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-前置：Python 3.12（建议 python.org 安装版）、[uv](https://docs.astral.sh/uv/)、Node.js 22+。
+脚本优先复用兼容的 uv 和 Node.js。缺少时会下载官方便携版到 `%LOCALAPPDATA%\AIUsageMonitor-CC\tools` 并校验 SHA-256，无需管理员权限，也不永久修改 PATH。uv 会按需下载 Python 3.12。脚本按锁文件安装后端和前端依赖、构建 Dashboard，再启动并打开页面。无需配置 `.env` 或 API Key。查看用量需要本机有对应的 Codex 或 Claude Code 日志。
 
-日常使用（先在 `backend` 运行一次 `uv sync`，在 `frontend` 运行 `npm install` 与 `npm run build`）：
+只安装和构建可追加 `-SetupOnly`。源码更新后先停止旧实例，再重跑安装命令。日常启动和停止无需重新安装：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1
@@ -76,11 +79,11 @@ powershell -ExecutionPolicy Bypass -File scripts\stop.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 ```
 
-它在桌面创建（或替换同名的）`AI Usage Monitor.lnk`，目标是 `backend\.venv\Scripts\pythonw.exe -m ai_usage_monitor launch --browser chrome`，图标为 `frontend\public\app.ico`。快捷方式与 `start.ps1` 指定 Chrome App 模式；未安装 Chrome 会明确提示。CLI 的 `launch --browser auto` 按 Chrome、Edge、默认浏览器依次选择，`--browser edge` 可指定 Edge。每次打开携带构建标识与本次导航标识，HTML 禁止缓存，避免复用仍显示旧界面的页面。
+它在桌面创建（或替换同名的）`AI Usage Monitor.lnk`，目标是 `backend\.venv\Scripts\pythonw.exe -m ai_usage_monitor launch --browser auto`，图标为 `frontend\public\app.ico`。快捷方式与 `start.ps1` 自动选择浏览器。CLI 的 `launch --browser auto` 按 Chrome、Edge、默认浏览器依次选择，`--browser edge` 可指定 Edge。每次打开携带构建标识与本次导航标识，HTML 禁止缓存，避免复用仍显示旧界面的页面。
 
 `launch` 没有控制台：实例已在运行（身份校验通过）时只打开 Dashboard，否则在 8000–8020 中选空闲端口后台启动后端；出错时用消息框提示。
 
-`start.ps1` 先通过 `instance.json` + `/api/v1/health` 确认本应用实例是否已在运行，是则只打开 Dashboard；否则在后台启动后端并用 Chrome App 模式打开。端口 8000 被其他程序占用且未指定 `-Port` 时自动改用 8001–8020 中的空闲端口。最后一个 Dashboard 窗口断开 4 秒后自动停止采集、取消进行中的测试并退出后台。刷新后及时重连会取消退出，最小化不影响采集。`stop.ps1` 校验实例身份后通过 API 完整退出；两个脚本都不会按 PID 或端口结束任何进程。Dashboard 右上角状态菜单与 Settings 提供 **Restart backend**：先停止采集并提交 checkpoint、释放实例锁，再用相同参数启动新进程。
+`start.ps1` 先通过 `instance.json` + `/api/v1/health` 确认本应用实例是否已在运行，是则只打开 Dashboard；否则在后台启动后端并自动打开 Dashboard。端口 8000 被其他程序占用且未指定 `-Port` 时自动改用 8001–8020 中的空闲端口。最后一个 Dashboard 窗口断开 4 秒后自动停止采集、取消进行中的测试并退出后台。刷新后及时重连会取消退出，最小化不影响采集。`stop.ps1` 校验实例身份后通过 API 完整退出；两个脚本都不会按 PID 或端口结束任何进程。Dashboard 右上角状态菜单与 Settings 提供 **Restart backend**：先停止采集并提交 checkpoint、释放实例锁，再用相同参数启动新进程。
 
 ```bash
 cd backend
