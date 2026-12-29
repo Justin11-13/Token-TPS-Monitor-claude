@@ -74,7 +74,7 @@ def codex_access(command: tuple[str, ...]) -> tuple[bool | None, str]:
                     stream.write(json.dumps(message).encode() + b"\n")
                     stream.flush()
 
-                info = {"name": "ai-usage-monitor", "version": "0.1.0"}
+                info = {"name": "ai-usage-monitor", "version": "0.2.0"}
                 send({"id": 1, "method": "initialize", "params": {"clientInfo": info}})
                 for raw in proc.stdout:
                     msg = json.loads(raw)

@@ -515,7 +515,7 @@ def run_codex(cli: tuple[str, ...], run: Run, meter: Meter, workdir: Path) -> di
             _decline_server_request(msg, send)
 
     deadline = time.monotonic() + run.timeout_s
-    send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "ai-usage-monitor", "version": "0.1.0"}}})
+    send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "ai-usage-monitor", "version": "0.2.0"}}})
     client = re.search(r"/(\d+(?:\.\d+)+)", str(wait_response(1, deadline).get("userAgent", "")))
     run.client_version = client.group(1) if client else None
     send({"method": "initialized"})

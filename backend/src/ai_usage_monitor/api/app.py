@@ -36,7 +36,7 @@ from ai_usage_monitor.services.settings import SettingsError
 from ai_usage_monitor.services.speedtest import SpeedTestError
 
 APP_NAME = "ai-usage-monitor"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 WINDOW_CLOSE_DELAY = 4.0
 MAX_BODY_BYTES = 64 * 1024
 MUTATION_HEADER = "x-aium-client"
